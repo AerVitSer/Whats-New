@@ -1,0 +1,62 @@
+{
+	"geode": "6.0.0",
+	"gd": {
+		"win": "2.2091",
+		"android": "2.2091"
+	},
+	"version": "v0.1.0",
+	"id": "aervitser.whats-new",
+	"name": "What's New?",
+	"developer": "AerVitSer",
+	"description": "Highlights newly unlocked icons, colors, and effects with New! badges and notification dots.",
+	"tags": ["enhancement", "interface", "utility", "offline"],
+	"dependencies": {
+		"geode.node-ids": ">=v1.24.0"
+	},
+	"resources": {
+		"sprites": [
+			"resources/new-badge.png",
+			"resources/clear-new.png",
+			"resources/red-dot.png"
+		]
+	},
+	"settings": {
+		"clear-mode": {
+			"type": "string",
+			"name": "Clear Badge Mode",
+			"description": "Choose when a 'New!' badge is cleared: after viewing its page, or only once you equip/select the item.",
+			"default": "View Page",
+			"one-of": ["View Page", "Equip Item"]
+		},
+		"show-menu-dot": {
+			"type": "bool",
+			"name": "Main Menu Red Dot",
+			"description": "Show a red indicator dot on the Icon Kit button in the main menu when you have unseen unlocks.",
+			"default": true
+		},
+		"show-tab-dots": {
+			"type": "bool",
+			"name": "Garage Tab & Page Dots",
+			"description": "Show red indicator dots on Icon Kit tabs, page dots, and Color buttons that contain unseen unlocks.",
+			"default": true
+		},
+		"animate-badges": {
+			"type": "bool",
+			"name": "Animate New! Badges",
+			"description": "Gently pulse the 'New!' badges on newly unlocked icons and colors.",
+			"default": true
+		},
+		"confirm-clear-all": {
+			"type": "bool",
+			"name": "Confirm Clear All",
+			"description": "Ask for confirmation before clearing all 'New!' badges with the Clear New! button.",
+			"default": true
+		},
+		"ignore-mass-unlock": {
+			"type": "bool",
+			"name": "Ignore Mass Unlocks",
+			"description": "Ignore sudden unlocks of 40+ items at once so Icon Hack toggles do not flood your garage with 'New!' badges.",
+			"default": true
+		}
+	}
+}
