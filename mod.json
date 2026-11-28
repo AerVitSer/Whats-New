@@ -9,6 +9,9 @@
 	"name": "What's New?",
 	"developer": "AerVitSer",
 	"description": "Highlights newly unlocked icons, colors, and effects with New! badges and notification dots.",
+	"links": {
+    "source": "https://github.com/AerVitSer/Whats-New"
+    },
 	"tags": ["enhancement", "interface", "utility", "offline"],
 	"dependencies": {
 		"geode.node-ids": ">=v1.24.0"
