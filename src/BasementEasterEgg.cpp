@@ -48,7 +48,7 @@ namespace {
             if (recentStarts.size() >= kMaxStartsPerSecond) return;
             if (!recentStarts.empty() && now - recentStarts.back() < kMinSpacingSeconds) return;
 
-            auto path = geode::utils::string::pathToString(Mod::get()->getResourcesDir() / "remi-squeak.ogg");
+            auto path = (Mod::get()->getResourcesDir() / "remi-squeak.ogg").string();
             if (path.empty()) return;
 
             auto* engine = FMODAudioEngine::sharedEngine();

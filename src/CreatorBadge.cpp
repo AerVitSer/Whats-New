@@ -1,5 +1,5 @@
 #include <Geode/Geode.hpp>
-#include <dasshu.badgified/include/Badgified.hpp>
+#include "deps/Badgified.hpp"
 
 using namespace geode::prelude;
 

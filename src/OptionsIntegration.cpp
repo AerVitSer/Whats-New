@@ -1,5 +1,5 @@
 #include <Geode/Geode.hpp>
-#include <ninxout.options_api/include/API.hpp>
+#include "deps/OptionsAPI.hpp"
 
 using namespace geode::prelude;
 
