@@ -4,14 +4,22 @@
 		"win": "2.2091",
 		"android": "2.2091"
 	},
-	"version": "v0.1.2",
+	"version": "v0.1.3",
 	"id": "aervitser.avs-qol-utilities",
-	"name": "AVS QoL Utilities",
+	"name": "AVS QoL & Utilities",
 	"developer": "AerVitSer",
-	"description": "A modular Quality of Life bundle featuring What's New?, restored profile diamonds, blocked comment filtering, and more.",
+	"description": "A modular Quality of Life bundle featuring What's New?, softbody icons, aspect ratio lock, blocked comment filtering, and more.",
 	"tags": ["enhancement", "interface", "utility", "offline"],
 	"dependencies": {
-		"geode.node-ids": ">=v1.24.0"
+		"geode.node-ids": ">=v1.24.0",
+		"dasshu.badgified": {
+			"version": ">=v1.0.5",
+			"required": false
+		},
+		"ninxout.options_api": {
+			"version": ">=v1.1.4",
+			"required": false
+		}
 	},
 	"resources": {
 		"sprites": [
@@ -21,7 +29,11 @@
 			"resources/remi-nap.png",
 			"resources/dream-bubble.png",
 			"resources/dream-dot.png",
-			"resources/galric-bred.png"
+			"resources/galric-bred.png",
+			"resources/remi-badge.png"
+		],
+		"files": [
+			"resources/remi-squeak.ogg"
 		]
 	},
 	"settings": {
@@ -78,6 +90,25 @@
 			"type": "bool",
 			"name": "Basement Easter Egg",
 			"description": "Have Remi nap in the empty basement cell after freeing the Demon Guardian.",
+			"default": true
+		},
+		"softbody-icons": {
+			"type": "bool",
+			"name": "Softbody Icons",
+			"description": "Give player icons jello-like softbody physics during gameplay. Purely cosmetic; hitboxes are untouched.",
+			"default": false
+		},
+		"aspect-ratio-lock": {
+			"type": "string",
+			"name": "Aspect Ratio Lock",
+			"description": "Lock levels to 16:9 or 4:3 with non-blocking letterbox/pillarbox bars.",
+			"default": "Off",
+			"one-of": ["Off", "16:9", "4:3"]
+		},
+		"creator-badge": {
+			"type": "bool",
+			"name": "Creator Badge",
+			"description": "Show Remi's creator badge on the mod author's profile and comments when Badgified is installed.",
 			"default": true
 		}
 	}

@@ -3,6 +3,7 @@
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/InfoLayer.hpp>
 #include <Geode/modify/ProfilePage.hpp>
+#include <Geode/modify/CommentCell.hpp>
 
 #include "BlockedUsersTracker.hpp"
 
@@ -35,7 +36,7 @@ class $modify(AVSBlockedInfoLayer, InfoLayer) {
         auto* filtered = CCArray::create();
         for (auto* comment : CCArrayExt<GJComment*>(comments)) {
             if (!comment) continue;
-            if (comment->m_accountID > 0 && BlockedUsersTracker::get().isBlocked(comment->m_accountID)) {
+            if (BlockedUsersTracker::get().isCommentBlocked(comment)) {
                 continue;
             }
             filtered->addObject(comment);
@@ -56,6 +57,13 @@ class $modify(AVSBlockedProfileLayer, ProfilePage) {
         Ref<CCArray> m_rawComments;
     };
 
+    void loadPageFromUserInfo(GJUserScore* score) {
+        ProfilePage::loadPageFromUserInfo(score);
+        if (score) {
+            BlockedUsersTracker::get().mapUserToAccount(score->m_userID, score->m_accountID);
+        }
+    }
+
     void setupCommentsBrowser(CCArray* comments) {
         m_fields->m_rawComments = comments;
 
@@ -69,8 +77,7 @@ class $modify(AVSBlockedProfileLayer, ProfilePage) {
         auto* filtered = CCArray::create();
         for (auto* comment : CCArrayExt<GJComment*>(comments)) {
             if (!comment) continue;
-            int accId = comment->m_accountID > 0 ? comment->m_accountID : m_accountID;
-            if (accId > 0 && BlockedUsersTracker::get().isBlocked(accId)) {
+            if (BlockedUsersTracker::get().isCommentBlocked(comment, m_accountID)) {
                 continue;
             }
             filtered->addObject(comment);
@@ -82,6 +89,25 @@ class $modify(AVSBlockedProfileLayer, ProfilePage) {
     void refreshBlockedFilter() {
         if (m_fields->m_rawComments) {
             this->setupCommentsBrowser(m_fields->m_rawComments);
+        }
+    }
+};
+
+class $modify(AVSBlockedCommentCell, CommentCell) {
+    void loadFromComment(GJComment* comment) {
+        CommentCell::loadFromComment(comment);
+
+        if (!comment || !isHideBlockedEnabled()) return;
+
+        if (comment->m_userID > 0 && comment->m_accountID > 0) {
+            BlockedUsersTracker::get().mapUserToAccount(comment->m_userID, comment->m_accountID);
+        }
+
+        if (BlockedUsersTracker::get().isCommentBlocked(comment)) {
+            this->setVisible(false);
+            geode::Loader::get()->queueInMainThread([] {
+                refreshOpenCommentBrowsers();
+            });
         }
     }
 };
@@ -107,6 +133,13 @@ class $modify(AVSBlockedLevelManager, GameLevelManager) {
         BlockedUsersTracker::get().reset();
     }
 
+    void getUserList(UserListType type) {
+        if (type == UserListType::Blocked) {
+            BlockedUsersTracker::get().markBlockedListRequested();
+        }
+        GameLevelManager::getUserList(type);
+    }
+
     bool blockUser(int accountID) {
         bool ok = GameLevelManager::blockUser(accountID);
         if (ok) {
@@ -127,7 +160,7 @@ class $modify(AVSBlockedLevelManager, GameLevelManager) {
 
     void onGetUserListCompleted(std::string response, std::string tag) {
         GameLevelManager::onGetUserListCompleted(response, tag);
-        BlockedUsersTracker::get().syncFromStoredList();
+        BlockedUsersTracker::get().onUserListCompleted(response, tag);
         refreshOpenCommentBrowsers();
     }
 };

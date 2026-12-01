@@ -8,3 +8,12 @@ Initial release as "What's New?"
 * Added **Restore Profile Diamonds**
 * Added **Hide Blocked Users' Comments**
 * Added **Basement Easter Egg** featuring Remi
+
+## v0.1.3
+* Fixed **What's New?** not immediately clearing the open Garage icon page or open Color Picker page upon closing
+* Fixed **Hide Blocked Users' Comments** not keeping comments hidden after refreshing comment pages
+* Added **Softbody Icons** (jello cosmetic physics, off by default)
+* Added **Aspect Ratio Lock** (16:9 / 4:3 framing without blocking inputs on bars)
+* Added **Remi Squeak** tap interaction with rate-limiting and FMOD audio limiting in the basement
+* Added **Badgified** creator badge and **Options API** in-game toggles
+* Updated mod logo to be Remi (clarification: Remi is my OC that I use everywhere)

@@ -1,10 +1,94 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/SecretLayer3.hpp>
 #include <Geode/utils/NodeIDs.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <deque>
 
 using namespace geode::prelude;
 
 namespace {
+    constexpr double kWindowSeconds = 1.0;
+    constexpr double kMinSpacingSeconds = 0.04;
+    constexpr size_t kMaxStartsPerSecond = 5;
+
+    struct RemiSqueakAudio {
+        FMOD::Sound* sound = nullptr;
+        FMOD::ChannelGroup* group = nullptr;
+        FMOD::DSP* limiter = nullptr;
+        std::deque<double> recentStarts;
+
+        static RemiSqueakAudio& get() {
+            static RemiSqueakAudio instance;
+            return instance;
+        }
+
+        void ensureGroup(FMOD::System* sys) {
+            if (!sys || group) return;
+            if (sys->createChannelGroup("AVS_RemiSqueak", &group) == FMOD_OK && group) {
+                FMOD::ChannelGroup* master = nullptr;
+                if (sys->getMasterChannelGroup(&master) == FMOD_OK && master) {
+                    master->addGroup(group);
+                }
+                if (sys->createDSPByType(FMOD_DSP_TYPE_LIMITER, &limiter) == FMOD_OK && limiter) {
+                    group->addDSP(0, limiter);
+                }
+            }
+        }
+
+        void play() {
+            using namespace std::chrono;
+            double now = duration<double>(steady_clock::now().time_since_epoch()).count();
+
+            while (!recentStarts.empty() && now - recentStarts.front() >= kWindowSeconds) {
+                recentStarts.pop_front();
+            }
+
+            if (recentStarts.size() >= kMaxStartsPerSecond) return;
+            if (!recentStarts.empty() && now - recentStarts.back() < kMinSpacingSeconds) return;
+
+            auto path = geode::utils::string::pathToString(Mod::get()->getResourcesDir() / "remi-squeak.ogg");
+            if (path.empty()) return;
+
+            auto* engine = FMODAudioEngine::sharedEngine();
+            if (!engine) return;
+
+            float sfxVol = std::clamp(engine->m_sfxVolume, 0.f, 1.f);
+            if (sfxVol <= 0.001f) return;
+
+            recentStarts.push_back(now);
+
+            size_t overlapCount = 0;
+            for (double t : recentStarts) {
+                if (now - t < 0.45) {
+                    ++overlapCount;
+                }
+            }
+
+            float attenuated = std::min(0.70f, (0.72f / std::sqrt(static_cast<float>(std::max<size_t>(1, overlapCount)))) * sfxVol);
+
+            if (auto* sys = engine->m_system) {
+                ensureGroup(sys);
+
+                if (!sound) {
+                    sys->createSound(path.c_str(), FMOD_DEFAULT | FMOD_CREATESAMPLE, nullptr, &sound);
+                }
+
+                if (sound) {
+                    FMOD::Channel* ch = nullptr;
+                    if (sys->playSound(sound, group, true, &ch) == FMOD_OK && ch) {
+                        ch->setVolume(attenuated);
+                        ch->setPaused(false);
+                        return;
+                    }
+                }
+            }
+
+            engine->playEffect(path);
+        }
+    };
+
     void addSleepZs(CCNode* parent, CCPoint origin) {
         constexpr std::array<float, 3> kDelays = { 0.f, 0.8f, 1.6f };
         for (size_t i = 0; i < kDelays.size(); ++i) {
@@ -108,17 +192,17 @@ namespace {
         auto* memeSpr = CCSprite::create("galric-bred.png"_spr);
         if (memeSpr) {
             memeSpr->setID("remi-galric-bred"_spr);
-            memeSpr->setScale(0.45f);
+            memeSpr->setScale(0.54f);
             memeSpr->setPosition({ 0.f, 2.f });
             memeSpr->runAction(CCRepeatForever::create(CCSequence::create(
                 CCEaseSineInOut::create(CCSpawn::create(
                     CCRotateTo::create(1.1f, 4.f),
-                    CCScaleTo::create(1.1f, 0.48f),
+                    CCScaleTo::create(1.1f, 0.57f),
                     nullptr
                 )),
                 CCEaseSineInOut::create(CCSpawn::create(
                     CCRotateTo::create(1.1f, -4.f),
-                    CCScaleTo::create(1.1f, 0.45f),
+                    CCScaleTo::create(1.1f, 0.54f),
                     nullptr
                 )),
                 nullptr
@@ -145,8 +229,27 @@ namespace {
 }
 
 class $modify(AVSBasementLayer, SecretLayer3) {
+    struct Fields {
+        Ref<CCNode> m_remiBounceNode;
+    };
+
     static void onModify(auto& self) {
         (void)self.setHookPriorityAfterPost("SecretLayer3::init", "geode.node-ids");
+    }
+
+    void onRemiTapped(CCObject*) {
+        RemiSqueakAudio::get().play();
+
+        if (auto* bounce = m_fields->m_remiBounceNode.data()) {
+            bounce->stopAllActions();
+            bounce->setScale(1.f);
+            bounce->runAction(CCSequence::create(
+                CCEaseSineOut::create(CCScaleTo::create(0.06f, 1.09f, 0.88f)),
+                CCEaseSineInOut::create(CCScaleTo::create(0.10f, 0.97f, 1.05f)),
+                CCEaseSineInOut::create(CCScaleTo::create(0.09f, 1.f, 1.f)),
+                nullptr
+            ));
+        }
     }
 
     bool init() {
@@ -187,16 +290,43 @@ class $modify(AVSBasementLayer, SecretLayer3) {
 
         if (auto* remiSpr = CCSprite::create("remi-nap.png"_spr)) {
             constexpr float kRemiScale = 0.65f;
+
+            auto* bounceNode = CCNode::create();
+            bounceNode->setID("remi-bounce-node"_spr);
+            bounceNode->setPosition({ 0.f, -12.f });
+            eggRoot->addChild(bounceNode, 1);
+            m_fields->m_remiBounceNode = bounceNode;
+
             remiSpr->setID("remi-nap-sprite"_spr);
             remiSpr->setScale(kRemiScale);
             remiSpr->setAnchorPoint({ 0.5f, 0.f });
-            remiSpr->setPosition({ 0.f, -12.f });
+            remiSpr->setPosition({ 0.f, 0.f });
             remiSpr->runAction(CCRepeatForever::create(CCSequence::create(
                 CCEaseSineInOut::create(CCScaleTo::create(1.5f, kRemiScale * 1.03f, kRemiScale * 0.96f)),
                 CCEaseSineInOut::create(CCScaleTo::create(1.5f, kRemiScale, kRemiScale)),
                 nullptr
             )));
-            eggRoot->addChild(remiSpr, 1);
+            bounceNode->addChild(remiSpr, 1);
+
+            auto hitSize = remiSpr->getScaledContentSize();
+            auto* hitNode = CCNode::create();
+            hitNode->setContentSize(hitSize);
+
+            auto* tapItem = CCMenuItemSprite::create(
+                hitNode,
+                nullptr,
+                this,
+                menu_selector(AVSBasementLayer::onRemiTapped)
+            );
+            tapItem->setID("remi-tap-hitbox"_spr);
+            tapItem->setAnchorPoint({ 0.5f, 0.f });
+            tapItem->setPosition({ 0.f, -12.f });
+
+            auto* tapMenu = CCMenu::create();
+            tapMenu->setID("remi-tap-menu"_spr);
+            tapMenu->setPosition({ 0.f, 0.f });
+            tapMenu->addChild(tapItem);
+            eggRoot->addChild(tapMenu, 3);
         }
 
         addSleepZs(eggRoot, { 12.f, 16.f });

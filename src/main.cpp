@@ -201,6 +201,14 @@ class $modify(WNGarageLayer, GJGarageLayer) {
         (void)self.setHookPriorityAfterPre("GJGarageLayer::setupPage", "geode.node-ids");
     }
 
+    void flushCurrentGaragePage() {
+        if (isViewPageMode()) {
+            UnlockTracker::get().flushViewedQueue();
+        } else {
+            UnlockTracker::get().clearViewedQueue();
+        }
+    }
+
     void refreshDots() {
         bool showDots = Mod::get()->getSettingValue<bool>("show-tab-dots");
         auto& tracker = UnlockTracker::get();
@@ -278,9 +286,11 @@ class $modify(WNGarageLayer, GJGarageLayer) {
                 "Clear New!",
                 "Clear all <cy>New!</c> badges and red indicator dots?",
                 "Cancel", "Clear All",
-                [this](auto*, bool btn2) {
+                [self = WeakRef(this)](auto*, bool btn2) {
                     if (btn2) {
-                        this->performClearAll();
+                        if (auto locked = self.lock()) {
+                            locked->performClearAll();
+                        }
                     }
                 }
             );
@@ -399,12 +409,18 @@ class $modify(WNGarageLayer, GJGarageLayer) {
         GJGarageLayer::onPaint(sender);
     }
 
+    void onBack(CCObject* sender) {
+        flushCurrentGaragePage();
+        GJGarageLayer::onBack(sender);
+    }
+
+    void keyBackClicked() {
+        flushCurrentGaragePage();
+        GJGarageLayer::keyBackClicked();
+    }
+
     void onExit() {
-        if (isViewPageMode()) {
-            UnlockTracker::get().flushViewedQueue();
-        } else {
-            UnlockTracker::get().clearViewedQueue();
-        }
+        flushCurrentGaragePage();
         GJGarageLayer::onExit();
     }
 };
@@ -416,6 +432,29 @@ class $modify(WNColorPage, CharacterColorPage) {
 
     std::string activeUnlockCategory() const {
         return m_colorMode == 0 ? "col1" : "col2";
+    }
+
+    void refreshGarageDots() {
+        if (auto* scene = CCDirector::get()->getRunningScene()) {
+            if (auto* garage = scene->getChildByType<GJGarageLayer>(0)) {
+                static_cast<WNGarageLayer*>(garage)->refreshDots();
+                return;
+            }
+        }
+        if (auto* parent = this->getParent()) {
+            if (auto* garage = parent->getChildByType<GJGarageLayer>(0)) {
+                static_cast<WNGarageLayer*>(garage)->refreshDots();
+            }
+        }
+    }
+
+    void flushCurrentColorPage() {
+        if (isViewPageMode()) {
+            UnlockTracker::get().flushViewedQueue();
+        } else {
+            UnlockTracker::get().clearViewedQueue();
+        }
+        refreshGarageDots();
     }
 
     void refreshColorPageUI() {
@@ -482,19 +521,18 @@ class $modify(WNColorPage, CharacterColorPage) {
         }
     }
 
+    void onClose(CCObject* sender) {
+        flushCurrentColorPage();
+        CharacterColorPage::onClose(sender);
+    }
+
+    void keyBackClicked() {
+        flushCurrentColorPage();
+        CharacterColorPage::keyBackClicked();
+    }
+
     void onExit() {
-        if (isViewPageMode()) {
-            UnlockTracker::get().flushViewedQueue();
-        } else {
-            UnlockTracker::get().clearViewedQueue();
-        }
-
-        if (auto* scene = CCDirector::get()->getRunningScene()) {
-            if (auto* garage = scene->getChildByType<GJGarageLayer>(0)) {
-                static_cast<WNGarageLayer*>(garage)->refreshDots();
-            }
-        }
-
+        flushCurrentColorPage();
         CharacterColorPage::onExit();
     }
 };
