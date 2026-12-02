@@ -8,9 +8,9 @@ using namespace geode::prelude;
 namespace {
     CCNode* createAVSButtonSprite(float scale) {
         auto* spr = CircleButtonSprite::createWithSpriteFrameName(
-            "GJ_optionsBtn02_001.png",
+            "GJ_sSettingsIcon_001.png",
             1.f,
-            CircleBaseColor::Green,
+            CircleBaseColor::Cyan,
             CircleBaseSize::Small
         );
         if (spr) {
