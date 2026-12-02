@@ -40,8 +40,14 @@ namespace {
                 "precision highp float;",
                 "#ifdef GL_ES\nprecision mediump float;\n#endif"
             );
-            replaceAll(src, "varying vec2 v_texCoord;", "varying highp vec2 v_texCoord;");
+        } else if (src.find("precision mediump float;") == std::string::npos) {
+            src = "#ifdef GL_ES\nprecision mediump float;\n#endif\n" + src;
         }
+
+        replaceAll(src, "highp float", "mediump float");
+        replaceAll(src, "highp vec3", "mediump vec3");
+        replaceAll(src, "highp vec4", "mediump vec4");
+        replaceAll(src, "varying vec2 v_texCoord;", "varying highp vec2 v_texCoord;");
 
         return src;
     }
@@ -162,6 +168,17 @@ class $modify(AVSOptimizedShaderLayer, ShaderLayer) {
             m_state.m_usesShaders = false;
         }
     }
+
+    void visit() {
+        if (g_optimizeShaders.load() && this->isVisible() && !m_state.m_usesShaders) {
+            bool hadSpriteVis = m_sprite ? m_sprite->isVisible() : false;
+            if (m_sprite) m_sprite->setVisible(false);
+            CCNode::visit();
+            if (m_sprite) m_sprite->setVisible(hadSpriteVis);
+            return;
+        }
+        ShaderLayer::visit();
+    }
 };
 
 class $modify(AVSOptimizedPlayLayer, PlayLayer) {
@@ -176,10 +193,15 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
         auto winSize = CCDirector::get()->getWinSize();
         float zoom = m_objectLayer ? std::max(0.1f, std::abs(m_objectLayer->getScale())) : 1.f;
         float camX = m_gameState.m_cameraPosition.x;
+        float camY = m_gameState.m_cameraPosition.y;
         float viewW = winSize.width / zoom;
-        float cullMargin = 140.f / zoom;
-        float minX = camX - cullMargin;
-        float maxX = camX + viewW + cullMargin;
+        float viewH = winSize.height / zoom;
+        float marginX = 110.f / zoom;
+        float marginY = 110.f / zoom;
+        float minX = camX - marginX;
+        float maxX = camX + viewW + marginX;
+        float minY = camY - marginY;
+        float maxY = camY + viewH + marginY;
 
         int count = std::min<int>(m_activeObjectsCount, static_cast<int>(m_activeObjects.size()));
         for (int i = 0; i < count; ++i) {
@@ -189,7 +211,7 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
             if (static_cast<int>(obj->m_objectType) != 7) continue;
 
             if (forceLdm && isObjHighDetail(obj)) {
-                obj->setVisible(false);
+                if (obj->isVisible()) obj->setVisible(false);
                 setObjGlowVisible(obj, false);
                 continue;
             }
@@ -197,15 +219,18 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
             if (optObj) {
                 bool zeroScale = std::abs(obj->getScaleX()) < 0.001f || std::abs(obj->getScaleY()) < 0.001f;
                 if (obj->getOpacity() == 0 || obj->m_isHide || zeroScale) {
-                    obj->setVisible(false);
+                    if (obj->isVisible()) obj->setVisible(false);
                     setObjGlowVisible(obj, false);
                     continue;
                 }
 
-                float halfW = std::abs(obj->getScaledContentSize().width) * 0.5f + 40.f;
+                auto const& csize = obj->getContentSize();
+                float halfW = csize.width * std::abs(obj->getScaleX()) * 0.5f + 36.f;
+                float halfH = csize.height * std::abs(obj->getScaleY()) * 0.5f + 36.f;
                 float ox = obj->getPositionX();
-                if (ox + halfW < minX || ox - halfW > maxX) {
-                    obj->setVisible(false);
+                float oy = obj->getPositionY();
+                if (ox + halfW < minX || ox - halfW > maxX || oy + halfH < minY || oy - halfH > maxY) {
+                    if (obj->isVisible()) obj->setVisible(false);
                     setObjGlowVisible(obj, false);
                     continue;
                 }
@@ -228,12 +253,15 @@ class $modify(AVSOptimizedParticles, CCParticleSystemQuad) {
         bool m_skipToggle = false;
     };
 
+    bool initWithTotalParticles(unsigned int numberOfParticles) {
+        if (g_optimizeObjects.load() && numberOfParticles > 64) {
+            numberOfParticles = 64;
+        }
+        return CCParticleSystemQuad::initWithTotalParticles(numberOfParticles);
+    }
+
     void update(float dt) {
         if (g_optimizeObjects.load()) {
-            if (this->getTotalParticles() > 64) {
-                this->setTotalParticles(64);
-            }
-
             if (auto* pl = PlayLayer::get()) {
                 if (this->getParticleCount() == 0 && !this->isActive()) {
                     return;
@@ -244,8 +272,11 @@ class $modify(AVSOptimizedParticles, CCParticleSystemQuad) {
                         auto winSize = CCDirector::get()->getWinSize();
                         float zoom = std::max(0.1f, std::abs(pl->m_objectLayer->getScale()));
                         float camX = pl->m_gameState.m_cameraPosition.x;
+                        float camY = pl->m_gameState.m_cameraPosition.y;
                         float px = this->getPositionX();
-                        if (px < camX - 220.f / zoom || px > camX + (winSize.width + 220.f) / zoom) {
+                        float py = this->getPositionY();
+                        if (px < camX - 200.f / zoom || px > camX + (winSize.width + 200.f) / zoom ||
+                            py < camY - 200.f / zoom || py > camY + (winSize.height + 200.f) / zoom) {
                             if (this->getParticleCount() == 0) return;
                         }
 
