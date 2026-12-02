@@ -18,10 +18,16 @@ Initial release as "What's New?"
 * Added **Badgified** creator badge and **Options API** in-game toggles
 * Updated mod logo to be Remi (clarification: Remi is my OC that I use everywhere)
 
-## v0.1.3.1
+## v0.1.31
 * Replaced broken Options API pause menu with direct **AVS QoL** buttons in both **Pause** and **Options** menus
 * Added **Softbody Intensity** and **Softbody Elasticity** snapping sliders + rotation-invariant momentum & Platformer jello physics
 * Added **Comment Search** (`search-button.png` + `info.png`) with Discord-style filters, rate-limit-safe streaming, auto-resolved user IDs with cube preview, and a side **Profile** button
 * Added **Shader & Object Optimizations** for smoother mobile performance
 * Fixed **Badgified** creator badge scaling on profiles/popups and comment placement
 * Renamed mod display title to **AVS QoL & Utilities**
+
+## v0.1.32
+* Fixed **Pause** settings button rendering a button inside a button
+* Fixed missing **Profile** button texture beside comments
+* Redesigned **Comment Search** into a dedicated left sidebar with a scrollable filter cell box, scalable page count, Profile shortcut, and circular **Play/Pause** auto-refresh toggle bypassing client-side cooldown
+* Improved **Shader**, **Object**, and **Particle** optimizations (plus optional **Reduce Decoration Glow** and **Force Strip High Detail** toggles)
