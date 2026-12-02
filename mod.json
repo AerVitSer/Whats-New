@@ -4,11 +4,11 @@
 		"win": "2.2091",
 		"android": "2.2091"
 	},
-	"version": "v0.1.33",
+	"version": "v0.1.34",
 	"id": "aervitser.avs-qol-utilities",
 	"name": "AVS QoL & Utilities",
 	"developer": "AerVitSer",
-	"description": "A modular Quality of Life bundle featuring What's New?, comment search & filters, softbody icons, aspect ratio lock, shader/object optimizations, and more.",
+	"description": "A modular Quality of Life bundle featuring What's New?, comment search & filters, softbody icons, aspect ratio lock, shader/trigger/object optimizations, and more.",
 	"tags": ["enhancement", "interface", "utility", "offline"],
 	"dependencies": {
 		"geode.node-ids": ">=v1.24.0",
@@ -29,7 +29,9 @@
 			"resources/remi-badge.png",
 			"resources/search-button.png",
 			"resources/info.png",
-			"resources/profile.png"
+			"resources/profile.png",
+			"resources/play.png",
+			"resources/pause.png"
 		],
 		"files": [
 			"resources/remi-squeak.ogg"
@@ -128,10 +130,10 @@
 			"description": "Controls how soft and deformable the jello physics are. Higher is softer.",
 			"default": 1.0,
 			"min": 0.2,
-			"max": 2.5,
+			"max": 10.0,
 			"control": {
 				"slider": true,
-				"slider-step": 0.05,
+				"slider-step": 0.1,
 				"input": true
 			}
 		},
@@ -141,7 +143,59 @@
 			"description": "Controls how bouncy and springy the jello wobble is after impacts and turns.",
 			"default": 1.0,
 			"min": 0.1,
-			"max": 2.0,
+			"max": 8.0,
+			"control": {
+				"slider": true,
+				"slider-step": 0.1,
+				"input": true
+			}
+		},
+		"softbody-gravity": {
+			"type": "float",
+			"name": "Softbody Gravity Sag",
+			"description": "Controls how strongly gravity and gravity-multiplier triggers sag and flatten the jello icon.",
+			"default": 1.0,
+			"min": 0.0,
+			"max": 4.0,
+			"control": {
+				"slider": true,
+				"slider-step": 0.1,
+				"input": true
+			}
+		},
+		"softbody-velocity-stretch": {
+			"type": "float",
+			"name": "Softbody Velocity Stretch",
+			"description": "Controls how much high movement and fall speeds stretch the icon.",
+			"default": 1.0,
+			"min": 0.0,
+			"max": 4.0,
+			"control": {
+				"slider": true,
+				"slider-step": 0.1,
+				"input": true
+			}
+		},
+		"softbody-momentum": {
+			"type": "float",
+			"name": "Softbody Momentum Wobble",
+			"description": "Controls how strongly sudden direction changes, jumps, and stops whip the jello.",
+			"default": 1.0,
+			"min": 0.0,
+			"max": 4.0,
+			"control": {
+				"slider": true,
+				"slider-step": 0.1,
+				"input": true
+			}
+		},
+		"softbody-damping": {
+			"type": "float",
+			"name": "Softbody Damping",
+			"description": "Controls how quickly wobbles settle down. Lower values keep jiggling longer.",
+			"default": 1.0,
+			"min": 0.2,
+			"max": 3.0,
 			"control": {
 				"slider": true,
 				"slider-step": 0.05,
@@ -158,13 +212,19 @@
 		"optimize-shaders": {
 			"type": "bool",
 			"name": "Optimize Shaders",
-			"description": "Bypasses idle ShaderLayer FBO passes and lowers mobile GLSL shader precision overhead without disabling shaders.",
+			"description": "Bypasses idle ShaderLayer FBO passes and lowers mobile GLSL shader precision overhead without downscaling or disabling shaders.",
 			"default": true
 		},
 		"optimize-objects": {
 			"type": "bool",
 			"name": "Optimize Objects & Particles",
-			"description": "2D-culls off-screen and invisible decoration objects and optimizes particle allocations without removing objects or affecting hitboxes.",
+			"description": "Rotation-aware 2D culling for off-screen and invisible decoration, HUD label caching, and particle optimization without removing objects.",
+			"default": true
+		},
+		"optimize-triggers": {
+			"type": "bool",
+			"name": "Optimize Decoration Triggers",
+			"description": "Skips redundant hitbox box rebuilds and duplicate opacity updates on pure decoration objects during Move/Area triggers.",
 			"default": true
 		},
 		"reduce-object-glow": {
@@ -177,6 +237,12 @@
 			"type": "bool",
 			"name": "Force Strip High Detail",
 			"description": "Hides High Detail decoration objects in levels even without Low Detail Mode enabled.",
+			"default": false
+		},
+		"perf-monitor": {
+			"type": "bool",
+			"name": "Performance Monitor HUD",
+			"description": "Displays live FPS and millisecond timings for Triggers, Visibility, Shaders, Particles, and Checkpoints while playing levels.",
 			"default": false
 		},
 		"creator-badge": {
