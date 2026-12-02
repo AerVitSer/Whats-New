@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -467,8 +468,8 @@ namespace {
         }
     }
 
-    CCNode* createButtonIcon(char const* spriteName, char const* fallbackFrame, float maxDim) {
-        CCSprite* spr = CCSprite::create(spriteName);
+    CCNode* createSpriteOrFrame(char const* customSprite, char const* fallbackFrame, float maxDim) {
+        CCSprite* spr = CCSprite::create(customSprite);
         if (!spr) {
             spr = CCSprite::createWithSpriteFrameName(fallbackFrame);
         }
@@ -477,7 +478,12 @@ namespace {
         return spr;
     }
 
-    CCNode* createPauseCircleSprite(float sizePt) {
+    CCNode* createPauseButtonVisual(float sizePt) {
+        if (auto* custom = CCSprite::create("pause.png"_spr)) {
+            geode::cocos::limitNodeSize(custom, { sizePt, sizePt }, 1.f, 0.05f);
+            return custom;
+        }
+
         auto* bars = CCNode::create();
         bars->setContentSize({ 14.f, 14.f });
         bars->setAnchorPoint({ 0.5f, 0.5f });
@@ -505,6 +511,96 @@ namespace {
         }
         return circle;
     }
+
+    struct FilterTapHit {
+        CCNode* targetNode = nullptr;
+        std::function<void()> callback;
+    };
+
+    class SidebarTapLayer : public CCLayer {
+    public:
+        CCNode* m_clipBox = nullptr;
+        CCNode* m_contentLayer = nullptr;
+        std::vector<FilterTapHit> m_hits;
+        CCPoint m_startWorld{};
+        bool m_tracking = false;
+        bool m_moved = false;
+
+        static SidebarTapLayer* create(CCNode* clipBox, CCNode* contentLayer) {
+            auto* ret = new SidebarTapLayer();
+            if (ret && ret->init()) {
+                ret->m_clipBox = clipBox;
+                ret->m_contentLayer = contentLayer;
+                ret->autorelease();
+                return ret;
+            }
+            CC_SAFE_DELETE(ret);
+            return nullptr;
+        }
+
+        bool init() override {
+            if (!CCLayer::init()) return false;
+            this->setTouchMode(kCCTouchesOneByOne);
+            this->setTouchEnabled(true);
+            return true;
+        }
+
+        void registerWithTouchDispatcher() override {
+            CCDirector::get()->getTouchDispatcher()->addTargetedDelegate(this, -135, false);
+        }
+
+        bool isInsideClipBox(CCPoint worldPt) const {
+            if (!m_clipBox) return false;
+            auto local = m_clipBox->convertToNodeSpace(worldPt);
+            auto size = m_clipBox->getContentSize();
+            return local.x >= 0.f && local.y >= 0.f && local.x <= size.width && local.y <= size.height;
+        }
+
+        bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
+            if (!this->isVisible() || !m_clipBox || !m_contentLayer) return false;
+            auto worldPt = touch->getLocation();
+            if (!isInsideClipBox(worldPt)) {
+                m_tracking = false;
+                return false;
+            }
+            m_startWorld = worldPt;
+            m_tracking = true;
+            m_moved = false;
+            return true;
+        }
+
+        void ccTouchMoved(CCTouch* touch, CCEvent*) override {
+            if (!m_tracking) return;
+            if (ccpDistance(touch->getLocation(), m_startWorld) > 8.f) {
+                m_moved = true;
+            }
+        }
+
+        void ccTouchEnded(CCTouch* touch, CCEvent*) override {
+            if (!m_tracking) return;
+            bool wasTap = !m_moved;
+            m_tracking = false;
+            if (!wasTap) return;
+
+            auto worldPt = touch->getLocation();
+            if (!isInsideClipBox(worldPt)) return;
+
+            for (auto const& hit : m_hits) {
+                if (!hit.targetNode || !hit.callback) continue;
+                auto local = hit.targetNode->convertToNodeSpace(worldPt);
+                auto size = hit.targetNode->getContentSize();
+                if (local.x >= 0.f && local.y >= 0.f && local.x <= size.width && local.y <= size.height) {
+                    hit.callback();
+                    return;
+                }
+            }
+        }
+
+        void ccTouchCancelled(CCTouch*, CCEvent*) override {
+            m_tracking = false;
+            m_moved = false;
+        }
+    };
 }
 
 class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
@@ -522,6 +618,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         Ref<CCLabelBMFont> m_likesValueLabel;
         Ref<CCLabelBMFont> m_percentValueLabel;
         Ref<CCLabelBMFont> m_sortValueLabel;
+        Ref<SidebarTapLayer> m_tapLayer;
         Ref<CCArray> m_matches;
 
         bool m_searching = false;
@@ -568,7 +665,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         if (!info || info->userName.empty()) {
             m_fields->m_userCubePreview->setVisible(false);
             m_fields->m_userPreviewLabel->setString("Any (tap to set)");
-            m_fields->m_userPreviewLabel->setColor({ 200, 200, 200 });
+            m_fields->m_userPreviewLabel->setColor({ 255, 232, 200 });
             m_fields->m_userPreviewLabel->setPosition({ 6.f, 10.f });
             m_fields->m_userPreviewLabel->limitLabelWidth(94.f, 0.25f, 0.1f);
             return;
@@ -800,7 +897,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         scheduleNextStreamPage(0.05f);
     }
 
-    void onClearSearchClicked(CCObject*) {
+    void resetAllFiltersAndSearch() {
         if (m_fields->m_searchInput) {
             m_fields->m_searchInput->setString("", false);
         }
@@ -811,6 +908,10 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         syncFilterCellLabels();
         updateResolvedUserUI(std::nullopt);
         stopSearchStream(true);
+    }
+
+    void onClearSearchClicked(CCObject*) {
+        resetAllFiltersAndSearch();
     }
 
     void syncFilterCellLabels() {
@@ -836,49 +937,47 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         }
     }
 
-    void onPagesDecrease(CCObject*) {
-        int step = m_fields->m_pagesSetting > 50 ? 25 : 5;
-        m_fields->m_pagesSetting = std::max(5, m_fields->m_pagesSetting - step);
+    void stepPagesSetting(int deltaSign) {
+        if (deltaSign < 0) {
+            int step = m_fields->m_pagesSetting > 50 ? 25 : 5;
+            m_fields->m_pagesSetting = std::max(5, m_fields->m_pagesSetting - step);
+        } else {
+            int step = m_fields->m_pagesSetting >= 50 ? 25 : 5;
+            m_fields->m_pagesSetting = std::min(200, m_fields->m_pagesSetting + step);
+        }
         Mod::get()->setSettingValue<int64_t>("comment-search-pages", m_fields->m_pagesSetting);
         syncFilterCellLabels();
     }
 
-    void onPagesIncrease(CCObject*) {
-        int step = m_fields->m_pagesSetting >= 50 ? 25 : 5;
-        m_fields->m_pagesSetting = std::min(200, m_fields->m_pagesSetting + step);
-        Mod::get()->setSettingValue<int64_t>("comment-search-pages", m_fields->m_pagesSetting);
-        syncFilterCellLabels();
-    }
-
-    void onCycleTimeFilter(CCObject*) {
+    void cycleTimeFilter() {
         constexpr std::array<char const*, 7> kTokens = { "", "time:1h", "time:24h", "time:7d", "time:30d", "time:1y", "time:1d..30d" };
         m_fields->m_timePresetIdx = (m_fields->m_timePresetIdx + 1) % static_cast<int>(kTokens.size());
         rewriteQueryPrefix("time:", kTokens[m_fields->m_timePresetIdx]);
         syncFilterCellLabels();
     }
 
-    void onCycleLikesFilter(CCObject*) {
+    void cycleLikesFilter() {
         constexpr std::array<char const*, 6> kTokens = { "", "likes:>0", "likes:>=10", "likes:>=50", "likes:>=100", "likes:<0" };
         m_fields->m_likesPresetIdx = (m_fields->m_likesPresetIdx + 1) % static_cast<int>(kTokens.size());
         rewriteQueryPrefix("likes:", kTokens[m_fields->m_likesPresetIdx]);
         syncFilterCellLabels();
     }
 
-    void onCyclePercentFilter(CCObject*) {
+    void cyclePercentFilter() {
         constexpr std::array<char const*, 4> kTokens = { "", "has:percent", "percent:>=50", "percent:100" };
         m_fields->m_percentPresetIdx = (m_fields->m_percentPresetIdx + 1) % static_cast<int>(kTokens.size());
         rewriteQueryPrefix("percent:", kTokens[m_fields->m_percentPresetIdx]);
         syncFilterCellLabels();
     }
 
-    void onCycleSortFilter(CCObject*) {
+    void cycleSortFilter() {
         constexpr std::array<char const*, 3> kTokens = { "", "sort:likes", "sort:recent" };
         m_fields->m_sortPresetIdx = (m_fields->m_sortPresetIdx + 1) % static_cast<int>(kTokens.size());
         rewriteQueryPrefix("sort:", kTokens[m_fields->m_sortPresetIdx]);
         syncFilterCellLabels();
     }
 
-    void onTapUserFilterCell(CCObject*) {
+    void focusUserFilterInput() {
         if (!m_fields->m_searchInput) return;
         auto cur = m_fields->m_searchInput->getString();
         auto lower = toLowerCopy(cur);
@@ -892,12 +991,12 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
     void onSearchInfoClicked(CCObject*) {
         std::string body =
             "<cg>Search Bar:</c> Type keywords, \"phrases\", or <cr>-exclude</c>,\n"
-            "then tap the <cg>Search</c> button to stream matching comments.\n"
-            "<cy>Filter Box:</c> Scroll and tap cards to apply filters quickly:\n"
-            "<co>Pages:</c> Use -/+ to scale how many pages get scanned (5-200).\n"
+            "then tap <cg>Search</c> to stream matching comments.\n"
+            "<cy>Filter Box:</c> Drag anywhere inside to scroll, or tap cards:\n"
+            "<co>Pages:</c> Tap - / + to scale scanned pages (5-200).\n"
             "<cy>User:</c> Tap to filter by name or ID (auto-fills name & cube).\n"
-            "<cl>Time / Likes / Percent / Sort:</c> Tap any card to cycle presets,\n"
-            "or tap <cr>Reset Filters</c> to clear everything.\n"
+            "<cl>Time / Likes / Percent / Sort:</c> Tap cards to cycle presets,\n"
+            "or tap <cr>Reset Filters</c> to clear all active filters.\n"
             "<cp>Bottom Buttons:</c> Open your <cy>Profile</c>, or toggle <cg>Play/Pause</c>\n"
             "for live auto-refresh (bypassing client cooldown).";
 
@@ -940,7 +1039,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         performForceRefresh(0);
     }
 
-    CCNode* createFilterCard(float width, float height) {
+    CCNode* createWarmBrownCard(float width, float height, bool evenRow) {
         auto* card = CCNode::create();
         card->ignoreAnchorPointForPosition(false);
         card->setAnchorPoint({ 0.f, 0.f });
@@ -948,8 +1047,12 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         auto* bg = CCScale9Sprite::create("square02b_001.png");
         if (bg) {
             bg->setContentSize({ width, height });
-            bg->setColor({ 0, 0, 0 });
-            bg->setOpacity(110);
+            if (evenRow) {
+                bg->setColor({ 161, 88, 44 });
+            } else {
+                bg->setColor({ 140, 74, 35 });
+            }
+            bg->setOpacity(245);
             bg->setPosition({ width * 0.5f, height * 0.5f });
             card->addChild(bg, 0);
         }
@@ -994,7 +1097,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         sidebar->addChild(topMenu, 10);
 
         float topY = sidebarH - 22.f;
-        if (auto* infoSpr = createButtonIcon("info.png"_spr, "GJ_infoIcon_001.png", 17.f)) {
+        if (auto* infoSpr = createSpriteOrFrame("info.png"_spr, "GJ_infoIcon_001.png", 17.f)) {
             auto* infoBtn = CCMenuItemSpriteExtra::create(
                 infoSpr,
                 this,
@@ -1011,10 +1114,14 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         input->setScale(0.76f);
         input->setPosition({ sidebarWidth * 0.5f, topY });
         input->setCommonFilter(CommonFilter::Any);
+        if (auto* bgSpr = input->getBGSprite()) {
+            bgSpr->setColor({ 86, 44, 20 });
+            bgSpr->setOpacity(245);
+        }
         sidebar->addChild(input, 10);
         m_fields->m_searchInput = input;
 
-        if (auto* searchSpr = createButtonIcon("search-button.png"_spr, "GJ_searchBtn_001.png", 19.f)) {
+        if (auto* searchSpr = createSpriteOrFrame("search-button.png"_spr, "GJ_searchBtn_001.png", 19.f)) {
             auto* searchBtn = CCMenuItemSpriteExtra::create(
                 searchSpr,
                 this,
@@ -1033,7 +1140,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         sidebar->addChild(statusLbl, 10);
         m_fields->m_statusLabel = statusLbl;
 
-        if (auto* clearSpr = createButtonIcon("GJ_deleteIcon_001.png", "GJ_deleteIcon_001.png", 12.f)) {
+        if (auto* clearSpr = createSpriteOrFrame("GJ_deleteIcon_001.png", "GJ_deleteIcon_001.png", 12.f)) {
             auto* clearBtn = CCMenuItemSpriteExtra::create(
                 clearSpr,
                 this,
@@ -1054,8 +1161,8 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         if (auto* inset = CCScale9Sprite::create("square02b_001.png")) {
             inset->setID("avs-filter-box-bg"_spr);
             inset->setContentSize({ scrollW, scrollH });
-            inset->setColor({ 0, 0, 0 });
-            inset->setOpacity(95);
+            inset->setColor({ 102, 54, 26 });
+            inset->setOpacity(245);
             inset->setPosition({ sidebarWidth * 0.5f, scrollY + scrollH * 0.5f });
             sidebar->addChild(inset, 2);
         }
@@ -1079,6 +1186,11 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         scrollLayer->m_contentLayer->ignoreAnchorPointForPosition(true);
         scrollLayer->m_contentLayer->setAnchorPoint({ 0.f, 0.f });
 
+        auto* tapLayer = SidebarTapLayer::create(clipContainer, scrollLayer->m_contentLayer);
+        tapLayer->setID("avs-filter-tap-layer"_spr);
+        clipContainer->addChild(tapLayer, 2);
+        m_fields->m_tapLayer = tapLayer;
+
         m_fields->m_pagesSetting = getConfiguredMaxPages();
 
         float cardW = scrollW - 8.f;
@@ -1088,44 +1200,53 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
             CCNode* node;
         };
         std::vector<CardSpec> cards;
+        int rowIndex = 0;
 
         {
             float h = 32.f;
-            auto* card = createFilterCard(cardW, h);
+            auto* card = createWarmBrownCard(cardW, h, (rowIndex++ % 2) == 0);
             auto* title = CCLabelBMFont::create("Pages", "goldFont.fnt");
             title->setScale(0.31f);
             title->setAnchorPoint({ 0.f, 0.5f });
             title->setPosition({ 6.f, h - 9.f });
             card->addChild(title);
 
-            auto* menu = CCMenu::create();
-            menu->setPosition({ 0.f, 0.f });
-            card->addChild(menu, 5);
-
             auto* minusSpr = ButtonSprite::create("-", "bigFont.fnt", "GJ_button_04.png", 0.5f);
             minusSpr->setScale(0.36f);
-            auto* minusBtn = CCMenuItemSpriteExtra::create(minusSpr, this, menu_selector(AVSCommentSearchInfoLayer::onPagesDecrease));
-            minusBtn->setPosition({ cardW - 50.f, 10.f });
-            menu->addChild(minusBtn);
+            minusSpr->setPosition({ cardW - 50.f, 10.f });
+            card->addChild(minusSpr, 3);
+
+            auto* minusHit = CCNode::create();
+            minusHit->setContentSize({ 20.f, 20.f });
+            minusHit->setAnchorPoint({ 0.5f, 0.5f });
+            minusHit->setPosition({ cardW - 50.f, 10.f });
+            card->addChild(minusHit);
+            tapLayer->m_hits.push_back({ minusHit, [this]() { this->stepPagesSetting(-1); } });
 
             auto* valLbl = CCLabelBMFont::create("", "bigFont.fnt");
             valLbl->setScale(0.28f);
             valLbl->setPosition({ cardW - 31.f, 10.f });
-            card->addChild(valLbl);
+            card->addChild(valLbl, 3);
             m_fields->m_pagesValueLabel = valLbl;
 
             auto* plusSpr = ButtonSprite::create("+", "bigFont.fnt", "GJ_button_01.png", 0.5f);
             plusSpr->setScale(0.36f);
-            auto* plusBtn = CCMenuItemSpriteExtra::create(plusSpr, this, menu_selector(AVSCommentSearchInfoLayer::onPagesIncrease));
-            plusBtn->setPosition({ cardW - 12.f, 10.f });
-            menu->addChild(plusBtn);
+            plusSpr->setPosition({ cardW - 12.f, 10.f });
+            card->addChild(plusSpr, 3);
+
+            auto* plusHit = CCNode::create();
+            plusHit->setContentSize({ 20.f, 20.f });
+            plusHit->setAnchorPoint({ 0.5f, 0.5f });
+            plusHit->setPosition({ cardW - 12.f, 10.f });
+            card->addChild(plusHit);
+            tapLayer->m_hits.push_back({ plusHit, [this]() { this->stepPagesSetting(1); } });
 
             cards.push_back({ h, card });
         }
 
         {
             float h = 34.f;
-            auto* card = createFilterCard(cardW, h);
+            auto* card = createWarmBrownCard(cardW, h, (rowIndex++ % 2) == 0);
             auto* title = CCLabelBMFont::create("User", "goldFont.fnt");
             title->setScale(0.31f);
             title->setAnchorPoint({ 0.f, 0.5f });
@@ -1141,29 +1262,20 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
 
             auto* nameLbl = CCLabelBMFont::create("Any (tap to set)", "bigFont.fnt");
             nameLbl->setScale(0.25f);
-            nameLbl->setColor({ 200, 200, 200 });
+            nameLbl->setColor({ 255, 232, 200 });
             nameLbl->setAnchorPoint({ 0.f, 0.5f });
             nameLbl->setPosition({ 6.f, 10.f });
             nameLbl->limitLabelWidth(cardW - 14.f, 0.25f, 0.1f);
             card->addChild(nameLbl, 3);
             m_fields->m_userPreviewLabel = nameLbl;
 
-            auto* hitNode = CCNode::create();
-            hitNode->setContentSize({ cardW, h });
-            auto* tapBtn = CCMenuItemSprite::create(hitNode, nullptr, this, menu_selector(AVSCommentSearchInfoLayer::onTapUserFilterCell));
-            tapBtn->setPosition({ cardW * 0.5f, h * 0.5f });
-
-            auto* menu = CCMenu::create();
-            menu->setPosition({ 0.f, 0.f });
-            menu->addChild(tapBtn);
-            card->addChild(menu, 4);
-
+            tapLayer->m_hits.push_back({ card, [this]() { this->focusUserFilterInput(); } });
             cards.push_back({ h, card });
         }
 
-        auto addCycleCard = [&](char const* labelText, CCLabelBMFont*& outVal, SEL_MenuHandler handler) {
+        auto addCycleCard = [&](char const* labelText, CCLabelBMFont*& outVal, std::function<void()> onTap) {
             float h = 26.f;
-            auto* card = createFilterCard(cardW, h);
+            auto* card = createWarmBrownCard(cardW, h, (rowIndex++ % 2) == 0);
 
             auto* title = CCLabelBMFont::create(labelText, "goldFont.fnt");
             title->setScale(0.31f);
@@ -1173,54 +1285,41 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
 
             auto* valLbl = CCLabelBMFont::create("Any", "bigFont.fnt");
             valLbl->setScale(0.26f);
-            valLbl->setColor({ 140, 255, 160 });
+            valLbl->setColor({ 165, 255, 165 });
             valLbl->setAnchorPoint({ 1.f, 0.5f });
             valLbl->setPosition({ cardW - 6.f, h * 0.5f });
             card->addChild(valLbl);
             outVal = valLbl;
 
-            auto* hitNode = CCNode::create();
-            hitNode->setContentSize({ cardW, h });
-            auto* tapBtn = CCMenuItemSprite::create(hitNode, nullptr, this, handler);
-            tapBtn->setPosition({ cardW * 0.5f, h * 0.5f });
-
-            auto* menu = CCMenu::create();
-            menu->setPosition({ 0.f, 0.f });
-            menu->addChild(tapBtn);
-            card->addChild(menu, 4);
-
+            tapLayer->m_hits.push_back({ card, std::move(onTap) });
             cards.push_back({ h, card });
         };
 
         CCLabelBMFont* timeVal = nullptr;
-        addCycleCard("Time", timeVal, menu_selector(AVSCommentSearchInfoLayer::onCycleTimeFilter));
+        addCycleCard("Time", timeVal, [this]() { this->cycleTimeFilter(); });
         m_fields->m_timeValueLabel = timeVal;
 
         CCLabelBMFont* likesVal = nullptr;
-        addCycleCard("Likes", likesVal, menu_selector(AVSCommentSearchInfoLayer::onCycleLikesFilter));
+        addCycleCard("Likes", likesVal, [this]() { this->cycleLikesFilter(); });
         m_fields->m_likesValueLabel = likesVal;
 
         CCLabelBMFont* pctVal = nullptr;
-        addCycleCard("Percent", pctVal, menu_selector(AVSCommentSearchInfoLayer::onCyclePercentFilter));
+        addCycleCard("Percent", pctVal, [this]() { this->cyclePercentFilter(); });
         m_fields->m_percentValueLabel = pctVal;
 
         CCLabelBMFont* sortVal = nullptr;
-        addCycleCard("Sort", sortVal, menu_selector(AVSCommentSearchInfoLayer::onCycleSortFilter));
+        addCycleCard("Sort", sortVal, [this]() { this->cycleSortFilter(); });
         m_fields->m_sortValueLabel = sortVal;
 
         {
             float h = 26.f;
-            auto* card = createFilterCard(cardW, h);
-            auto* menu = CCMenu::create();
-            menu->setPosition({ 0.f, 0.f });
-            card->addChild(menu, 4);
-
+            auto* card = createWarmBrownCard(cardW, h, (rowIndex++ % 2) == 0);
             auto* resetSpr = ButtonSprite::create("Reset Filters", "goldFont.fnt", "GJ_button_06.png", 0.6f);
             resetSpr->setScale(0.42f);
-            auto* resetBtn = CCMenuItemSpriteExtra::create(resetSpr, this, menu_selector(AVSCommentSearchInfoLayer::onClearSearchClicked));
-            resetBtn->setPosition({ cardW * 0.5f, h * 0.5f });
-            menu->addChild(resetBtn);
+            resetSpr->setPosition({ cardW * 0.5f, h * 0.5f });
+            card->addChild(resetSpr, 3);
 
+            tapLayer->m_hits.push_back({ card, [this]() { this->resetAllFiltersAndSearch(); } });
             cards.push_back({ h, card });
         }
 
@@ -1248,7 +1347,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         sidebar->addChild(bottomMenu, 10);
 
         float bottomY = 23.f;
-        if (auto* profSpr = createButtonIcon("profile.png"_spr, "GJ_profileButton_001.png", 32.f)) {
+        if (auto* profSpr = createSpriteOrFrame("profile.png"_spr, "GJ_profileButton_001.png", 32.f)) {
             auto* profBtn = CCMenuItemSpriteExtra::create(
                 profSpr,
                 this,
@@ -1260,7 +1359,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         }
 
         float autoX = sidebarWidth * 0.5f + 24.f;
-        if (auto* playSpr = createButtonIcon("GJ_playBtn2_001.png", "GJ_playBtn2_001.png", 30.f)) {
+        if (auto* playSpr = createSpriteOrFrame("play.png"_spr, "GJ_playBtn2_001.png", 30.f)) {
             auto* playBtn = CCMenuItemSpriteExtra::create(
                 playSpr,
                 this,
@@ -1272,7 +1371,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
             m_fields->m_autoPlayBtn = playBtn;
         }
 
-        if (auto* pauseSpr = createPauseCircleSprite(30.f)) {
+        if (auto* pauseSpr = createPauseButtonVisual(30.f)) {
             auto* pauseBtn = CCMenuItemSpriteExtra::create(
                 pauseSpr,
                 this,
