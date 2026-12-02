@@ -40,4 +40,10 @@ Initial release as "What's New?"
 * Widened the **Comment Search Sidebar** info popup and updated its guide for the new UI
 * Added idle `ShaderLayer` FBO bypass, 2D (X+Y) decoration culling, and particle allocation optimization
 
-
+## v0.1.34
+* Fixed comment sidebar filter box only scrolling at the very top/bottom edges
+* Styled sidebar filter cards and search input with warm comment-cell browns
+* Targeted **`play.png`** and **`pause.png`** for the auto-refresh button
+* Quadrupled **Softbody** slider ranges and added **Gravity Sag**, **Velocity Stretch**, **Momentum Wobble**, and **Damping** sliders + Robot/Spider support
+* Added **Optimize Decoration Triggers**, HUD label quad caching, checkpoint SFX pre-warming, and live **Performance Monitor HUD**
+* Genuinely the biggest pain in the ass with this mod so far
