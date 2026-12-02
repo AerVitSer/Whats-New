@@ -13,6 +13,8 @@ using namespace geode::prelude;
 namespace {
     std::atomic<bool> g_optimizeShaders{ true };
     std::atomic<bool> g_optimizeObjects{ true };
+    std::atomic<bool> g_reduceGlow{ false };
+    std::atomic<bool> g_forceLdm{ false };
 
     void replaceAll(std::string& str, std::string const& from, std::string const& to) {
         if (from.empty()) return;
@@ -24,9 +26,11 @@ namespace {
     }
 
     std::string optimizeGDShaderFragment(std::string src) {
-        if (src.find("_textureScale") == std::string::npos &&
-            src.find("_radialBlur") == std::string::npos &&
-            src.find("_motionBlur") == std::string::npos) {
+        bool looksPostProcess = src.size() > 600
+            && src.find("texture2D") != std::string::npos
+            && (src.find("v_texCoord") != std::string::npos || src.find("_textureScale") != std::string::npos);
+
+        if (!looksPostProcess) {
             return src;
         }
 
@@ -38,13 +42,6 @@ namespace {
             );
             replaceAll(src, "varying vec2 v_texCoord;", "varying highp vec2 v_texCoord;");
         }
-
-        replaceAll(src, "i < 16", "i < 8");
-        replaceAll(src, "i < 12", "i < 6");
-        replaceAll(src, "i < 10", "i < 5");
-        replaceAll(src, "i <= 16", "i <= 8");
-        replaceAll(src, "i <= 12", "i <= 6");
-        replaceAll(src, "16.0", "8.0");
 
         return src;
     }
@@ -117,6 +114,24 @@ namespace {
         }
         return false;
     }
+
+    template <typename Obj>
+    void setObjGlowVisible(Obj* obj, bool visible) {
+        if constexpr (requires { obj->m_glowSprite; }) {
+            if (obj->m_glowSprite) {
+                obj->m_glowSprite->setVisible(visible);
+            }
+        }
+    }
+
+    template <typename Obj>
+    bool isObjHighDetail(Obj* obj) {
+        if constexpr (requires { obj->m_isHighDetail; }) {
+            return obj->m_isHighDetail;
+        } else {
+            return false;
+        }
+    }
 }
 
 class $modify(AVSOptimizedGLProgram, CCGLProgram) {
@@ -152,7 +167,19 @@ class $modify(AVSOptimizedShaderLayer, ShaderLayer) {
 class $modify(AVSOptimizedPlayLayer, PlayLayer) {
     void updateVisibility(float dt) {
         PlayLayer::updateVisibility(dt);
-        if (!g_optimizeObjects.load()) return;
+
+        bool optObj = g_optimizeObjects.load();
+        bool stripGlow = g_reduceGlow.load();
+        bool forceLdm = g_forceLdm.load();
+        if (!optObj && !stripGlow && !forceLdm) return;
+
+        auto winSize = CCDirector::get()->getWinSize();
+        float zoom = m_objectLayer ? std::max(0.1f, std::abs(m_objectLayer->getScale())) : 1.f;
+        float camX = m_gameState.m_cameraPosition.x;
+        float viewW = winSize.width / zoom;
+        float cullMargin = 140.f / zoom;
+        float minX = camX - cullMargin;
+        float maxX = camX + viewW + cullMargin;
 
         int count = std::min<int>(m_activeObjectsCount, static_cast<int>(m_activeObjects.size()));
         for (int i = 0; i < count; ++i) {
@@ -161,35 +188,75 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
 
             if (static_cast<int>(obj->m_objectType) != 7) continue;
 
-            if (obj->getOpacity() == 0 || obj->m_isHide) {
-                if (obj->isVisible()) {
+            if (forceLdm && isObjHighDetail(obj)) {
+                obj->setVisible(false);
+                setObjGlowVisible(obj, false);
+                continue;
+            }
+
+            if (optObj) {
+                bool zeroScale = std::abs(obj->getScaleX()) < 0.001f || std::abs(obj->getScaleY()) < 0.001f;
+                if (obj->getOpacity() == 0 || obj->m_isHide || zeroScale) {
                     obj->setVisible(false);
+                    setObjGlowVisible(obj, false);
+                    continue;
                 }
-            } else if (!obj->isVisible() && !obj->m_isDisabled) {
-                obj->setVisible(true);
+
+                float halfW = std::abs(obj->getScaledContentSize().width) * 0.5f + 40.f;
+                float ox = obj->getPositionX();
+                if (ox + halfW < minX || ox - halfW > maxX) {
+                    obj->setVisible(false);
+                    setObjGlowVisible(obj, false);
+                    continue;
+                }
+
+                if (!obj->isVisible() && !obj->m_isDisabled) {
+                    obj->setVisible(true);
+                }
+            }
+
+            if (stripGlow) {
+                setObjGlowVisible(obj, false);
             }
         }
     }
 };
 
 class $modify(AVSOptimizedParticles, CCParticleSystemQuad) {
+    struct Fields {
+        float m_accumDt = 0.f;
+        bool m_skipToggle = false;
+    };
+
     void update(float dt) {
         if (g_optimizeObjects.load()) {
-            if (this->getTotalParticles() > 120) {
-                this->setTotalParticles(120);
+            if (this->getTotalParticles() > 64) {
+                this->setTotalParticles(64);
             }
 
             if (auto* pl = PlayLayer::get()) {
                 if (this->getParticleCount() == 0 && !this->isActive()) {
                     return;
                 }
+
                 if (auto* parent = this->getParent()) {
                     if (parent == pl->m_objectLayer) {
                         auto winSize = CCDirector::get()->getWinSize();
-                        auto camX = pl->m_gameState.m_cameraPosition.x;
+                        float zoom = std::max(0.1f, std::abs(pl->m_objectLayer->getScale()));
+                        float camX = pl->m_gameState.m_cameraPosition.x;
                         float px = this->getPositionX();
-                        if (px < camX - 260.f || px > camX + winSize.width + 260.f) {
+                        if (px < camX - 220.f / zoom || px > camX + (winSize.width + 220.f) / zoom) {
                             if (this->getParticleCount() == 0) return;
+                        }
+
+                        if (dt < 0.025f) {
+                            m_fields->m_accumDt += dt;
+                            m_fields->m_skipToggle = !m_fields->m_skipToggle;
+                            if (m_fields->m_skipToggle) return;
+                            float stepped = m_fields->m_accumDt;
+                            m_fields->m_accumDt = 0.f;
+                            CCParticleSystemQuad::update(stepped);
+                            return;
                         }
                     }
                 }
@@ -201,7 +268,7 @@ class $modify(AVSOptimizedParticles, CCParticleSystemQuad) {
 
     void draw() {
         if (g_optimizeObjects.load()) {
-            if (!this->isVisible() || this->getParticleCount() == 0) return;
+            if (!this->isVisible() || this->getParticleCount() == 0 || this->getOpacity() == 0) return;
         }
         CCParticleSystemQuad::draw();
     }
@@ -211,11 +278,19 @@ $on_mod(Loaded) {
     auto* mod = Mod::get();
     g_optimizeShaders.store(mod->getSettingValue<bool>("optimize-shaders"));
     g_optimizeObjects.store(mod->getSettingValue<bool>("optimize-objects"));
+    g_reduceGlow.store(mod->getSettingValue<bool>("reduce-object-glow"));
+    g_forceLdm.store(mod->getSettingValue<bool>("force-ldm-objects"));
 
     geode::listenForSettingChanges<bool>("optimize-shaders", [](bool val) {
         g_optimizeShaders.store(val);
     });
     geode::listenForSettingChanges<bool>("optimize-objects", [](bool val) {
         g_optimizeObjects.store(val);
+    });
+    geode::listenForSettingChanges<bool>("reduce-object-glow", [](bool val) {
+        g_reduceGlow.store(val);
+    });
+    geode::listenForSettingChanges<bool>("force-ldm-objects", [](bool val) {
+        g_forceLdm.store(val);
     });
 }
