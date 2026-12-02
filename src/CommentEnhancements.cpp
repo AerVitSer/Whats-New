@@ -75,21 +75,6 @@ namespace {
         return "";
     }
 
-    template <typename GLM>
-    void clearCommentCacheForKey(GLM* glm, std::string const& key) {
-        if (!glm || key.empty()) return;
-        if constexpr (requires { glm->m_storedOnlineLevels; }) {
-            if (glm->m_storedOnlineLevels) {
-                glm->m_storedOnlineLevels->removeObjectForKey(key);
-            }
-        }
-        if constexpr (requires { glm->m_storedLevelComments; }) {
-            if (glm->m_storedLevelComments) {
-                glm->m_storedLevelComments->removeObjectForKey(key);
-            }
-        }
-    }
-
     struct ResolvedUserInfo {
         std::string userName;
         int userID = 0;
@@ -492,20 +477,21 @@ namespace {
         return spr;
     }
 
-    CCNode* createPlayPauseSprite(bool isPausedState, float sizePt) {
-        if (!isPausedState) {
-            if (auto* playSpr = CCSprite::createWithSpriteFrameName("GJ_playBtn2_001.png")) {
-                geode::cocos::limitNodeSize(playSpr, { sizePt, sizePt }, 1.f, 0.05f);
-                return playSpr;
-            }
-        }
-
+    CCNode* createPauseCircleSprite(float sizePt) {
         auto* bars = CCNode::create();
         bars->setContentSize({ 14.f, 14.f });
-        auto* leftBar = CCLayerColor::create({ 255, 255, 255, 255 }, 4.f, 12.f);
-        leftBar->setPosition({ 2.f, 1.f });
-        auto* rightBar = CCLayerColor::create({ 255, 255, 255, 255 }, 4.f, 12.f);
-        rightBar->setPosition({ 8.f, 1.f });
+        bars->setAnchorPoint({ 0.5f, 0.5f });
+
+        auto* leftBar = CCLayerColor::create({ 255, 255, 255, 255 }, 3.5f, 11.f);
+        leftBar->ignoreAnchorPointForPosition(false);
+        leftBar->setAnchorPoint({ 0.5f, 0.5f });
+        leftBar->setPosition({ 4.f, 7.f });
+
+        auto* rightBar = CCLayerColor::create({ 255, 255, 255, 255 }, 3.5f, 11.f);
+        rightBar->ignoreAnchorPointForPosition(false);
+        rightBar->setAnchorPoint({ 0.5f, 0.5f });
+        rightBar->setPosition({ 10.f, 7.f });
+
         bars->addChild(leftBar);
         bars->addChild(rightBar);
 
@@ -527,7 +513,8 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         Ref<geode::TextInput> m_searchInput;
         Ref<CCLabelBMFont> m_statusLabel;
         Ref<CCMenuItemSpriteExtra> m_clearBtn;
-        Ref<CCMenuItemSpriteExtra> m_autoRefreshBtn;
+        Ref<CCMenuItemSpriteExtra> m_autoPlayBtn;
+        Ref<CCMenuItemSpriteExtra> m_autoPauseBtn;
         Ref<SimplePlayer> m_userCubePreview;
         Ref<CCLabelBMFont> m_userPreviewLabel;
         Ref<CCLabelBMFont> m_pagesValueLabel;
@@ -560,10 +547,17 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         (void)self.setHookPriorityAfterPost("InfoLayer::init", "geode.node-ids");
     }
 
+    int resolveCommentTargetID() const {
+        if (m_score) return m_score->m_userID;
+        if (m_levelList) return -m_levelList->m_listID;
+        if (m_level) return m_level->m_levelID.value();
+        return 0;
+    }
+
     void updateStatusText(std::string const& text) {
         if (!m_fields->m_statusLabel) return;
         m_fields->m_statusLabel->setString(text.c_str());
-        m_fields->m_statusLabel->limitLabelWidth(110.f, 0.34f, 0.12f);
+        m_fields->m_statusLabel->limitLabelWidth(112.f, 0.30f, 0.12f);
         m_fields->m_statusLabel->setVisible(!text.empty());
     }
 
@@ -573,9 +567,10 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
 
         if (!info || info->userName.empty()) {
             m_fields->m_userCubePreview->setVisible(false);
-            m_fields->m_userPreviewLabel->setString("Any (tap to type)");
+            m_fields->m_userPreviewLabel->setString("Any (tap to set)");
             m_fields->m_userPreviewLabel->setColor({ 200, 200, 200 });
-            m_fields->m_userPreviewLabel->limitLabelWidth(86.f, 0.30f, 0.1f);
+            m_fields->m_userPreviewLabel->setPosition({ 6.f, 10.f });
+            m_fields->m_userPreviewLabel->limitLabelWidth(94.f, 0.25f, 0.1f);
             return;
         }
 
@@ -595,7 +590,8 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
 
         m_fields->m_userPreviewLabel->setString(info->userName.c_str());
         m_fields->m_userPreviewLabel->setColor({ 255, 225, 110 });
-        m_fields->m_userPreviewLabel->limitLabelWidth(64.f, 0.32f, 0.1f);
+        m_fields->m_userPreviewLabel->setPosition({ 24.f, 10.f });
+        m_fields->m_userPreviewLabel->limitLabelWidth(80.f, 0.27f, 0.1f);
     }
 
     void rewriteQueryPrefix(std::string const& prefixKey, std::string const& newToken) {
@@ -667,11 +663,14 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
     }
 
     void updateAutoRefreshButtonVisual() {
-        if (!m_fields->m_autoRefreshBtn) return;
-        if (auto* spr = createPlayPauseSprite(m_fields->m_autoRefreshing, 30.f)) {
-            m_fields->m_autoRefreshBtn->setNormalImage(spr);
-            m_fields->m_autoRefreshBtn->setContentSize(spr->getScaledContentSize());
-            spr->setPosition(m_fields->m_autoRefreshBtn->getContentSize() * 0.5f);
+        bool active = m_fields->m_autoRefreshing;
+        if (m_fields->m_autoPlayBtn) {
+            m_fields->m_autoPlayBtn->setVisible(!active);
+            m_fields->m_autoPlayBtn->setEnabled(!active);
+        }
+        if (m_fields->m_autoPauseBtn) {
+            m_fields->m_autoPauseBtn->setVisible(active);
+            m_fields->m_autoPauseBtn->setEnabled(active);
         }
     }
 
@@ -694,16 +693,16 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         updateAutoRefreshButtonVisual();
     }
 
-    void performForceRefresh() {
+    void performForceRefresh(int pageToLoad) {
         if (auto* glm = GameLevelManager::sharedState()) {
-            clearCommentCacheForKey(glm, m_commentKey);
+            glm->resetCommentTimersForLevelID(resolveCommentTargetID(), m_mode);
         }
-        this->loadPage(m_page, true);
+        this->loadPage(pageToLoad, true);
     }
 
     void onAutoRefreshTick(float) {
         if (!m_fields->m_autoRefreshing) return;
-        performForceRefresh();
+        performForceRefresh(m_page);
     }
 
     void onToggleAutoRefresh(CCObject*) {
@@ -892,18 +891,26 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
 
     void onSearchInfoClicked(CCObject*) {
         std::string body =
-            "<cg>Search Terms:</c> type words to match\n"
-            "\"exact phrase\"  |  <cr>-exclude</c> word\n"
-            "<cy>user:</c><cl>name</c> or <cy>user:</c><cl>ID</c> (auto-fills name & cube)\n"
-            "<cl>time:</c>7d  |  <cl>time:</c>1d..30d  |  <cl>after:</c>12h  |  <cl>before:</c>1y\n"
-            "<cg>likes:</c>>10  |  <cg>likes:</c>5..50  |  <cg>likes:</c><0\n"
-            "<cp>percent:</c>50..100  |  <cp>has:percent</c>\n"
-            "<co>pages:</c>1..25  |  <co>sort:</c>likes / recent";
+            "<cg>Search Bar:</c> Type keywords, \"phrases\", or <cr>-exclude</c>,\n"
+            "then tap the <cg>Search</c> button to stream matching comments.\n"
+            "<cy>Filter Box:</c> Scroll and tap cards to apply filters quickly:\n"
+            "<co>Pages:</c> Use -/+ to scale how many pages get scanned (5-200).\n"
+            "<cy>User:</c> Tap to filter by name or ID (auto-fills name & cube).\n"
+            "<cl>Time / Likes / Percent / Sort:</c> Tap any card to cycle presets,\n"
+            "or tap <cr>Reset Filters</c> to clear everything.\n"
+            "<cp>Bottom Buttons:</c> Open your <cy>Profile</c>, or toggle <cg>Play/Pause</c>\n"
+            "for live auto-refresh (bypassing client cooldown).";
 
         auto* alert = FLAlertLayer::create(
-            "Comment Search Filters",
+            nullptr,
+            "Comment Search Sidebar",
             body,
-            "OK"
+            "OK",
+            nullptr,
+            430.f,
+            false,
+            0.f,
+            0.82f
         );
         alert->show();
     }
@@ -930,11 +937,13 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         if (now - m_fields->m_lastManualRefreshTime < 0.25) return;
         m_fields->m_lastManualRefreshTime = now;
 
-        performForceRefresh();
+        performForceRefresh(0);
     }
 
     CCNode* createFilterCard(float width, float height) {
         auto* card = CCNode::create();
+        card->ignoreAnchorPointForPosition(false);
+        card->setAnchorPoint({ 0.f, 0.f });
         card->setContentSize({ width, height });
         auto* bg = CCScale9Sprite::create("square02b_001.png");
         if (bg) {
@@ -966,6 +975,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         auto* sidebar = CCNode::create();
         sidebar->setID("avs-comment-sidebar"_spr);
         sidebar->setContentSize({ sidebarWidth, sidebarH });
+        sidebar->ignoreAnchorPointForPosition(false);
         sidebar->setAnchorPoint({ 0.5f, 0.5f });
         sidebar->setPosition({ leftPad + sidebarWidth * 0.5f, winSize.height * 0.5f });
         this->addChild(sidebar, 35);
@@ -1017,7 +1027,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
 
         auto* statusLbl = CCLabelBMFont::create("", "goldFont.fnt");
         statusLbl->setID("avs-comment-search-status"_spr);
-        statusLbl->setScale(0.32f);
+        statusLbl->setScale(0.30f);
         statusLbl->setPosition({ sidebarWidth * 0.5f - 6.f, topY - 17.f });
         statusLbl->setVisible(false);
         sidebar->addChild(statusLbl, 10);
@@ -1050,10 +1060,24 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
             sidebar->addChild(inset, 2);
         }
 
+        auto* clipContainer = CCNode::create();
+        clipContainer->setID("avs-filter-clip-container"_spr);
+        clipContainer->ignoreAnchorPointForPosition(false);
+        clipContainer->setAnchorPoint({ 0.f, 0.f });
+        clipContainer->setContentSize({ scrollW, scrollH });
+        clipContainer->setPosition({ scrollX, scrollY });
+        sidebar->addChild(clipContainer, 5);
+
         auto* scrollLayer = geode::ScrollLayer::create({ scrollW, scrollH }, true, true);
         scrollLayer->setID("avs-filter-scroll"_spr);
-        scrollLayer->setPosition({ scrollX, scrollY });
-        sidebar->addChild(scrollLayer, 5);
+        scrollLayer->ignoreAnchorPointForPosition(true);
+        scrollLayer->setAnchorPoint({ 0.f, 0.f });
+        scrollLayer->setPosition({ 0.f, 0.f });
+        scrollLayer->m_cutContent = true;
+        clipContainer->addChild(scrollLayer, 1);
+
+        scrollLayer->m_contentLayer->ignoreAnchorPointForPosition(true);
+        scrollLayer->m_contentLayer->setAnchorPoint({ 0.f, 0.f });
 
         m_fields->m_pagesSetting = getConfiguredMaxPages();
 
@@ -1066,61 +1090,61 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         std::vector<CardSpec> cards;
 
         {
-            float h = 34.f;
+            float h = 32.f;
             auto* card = createFilterCard(cardW, h);
             auto* title = CCLabelBMFont::create("Pages", "goldFont.fnt");
-            title->setScale(0.36f);
+            title->setScale(0.31f);
             title->setAnchorPoint({ 0.f, 0.5f });
-            title->setPosition({ 6.f, h - 10.f });
+            title->setPosition({ 6.f, h - 9.f });
             card->addChild(title);
 
             auto* menu = CCMenu::create();
             menu->setPosition({ 0.f, 0.f });
             card->addChild(menu, 5);
 
-            auto* minusSpr = ButtonSprite::create("-", "bigFont.fnt", "GJ_button_04.png", 0.6f);
-            minusSpr->setScale(0.42f);
+            auto* minusSpr = ButtonSprite::create("-", "bigFont.fnt", "GJ_button_04.png", 0.5f);
+            minusSpr->setScale(0.36f);
             auto* minusBtn = CCMenuItemSpriteExtra::create(minusSpr, this, menu_selector(AVSCommentSearchInfoLayer::onPagesDecrease));
-            minusBtn->setPosition({ cardW - 56.f, 11.f });
+            minusBtn->setPosition({ cardW - 50.f, 10.f });
             menu->addChild(minusBtn);
 
             auto* valLbl = CCLabelBMFont::create("", "bigFont.fnt");
-            valLbl->setScale(0.34f);
-            valLbl->setPosition({ cardW - 34.f, 11.f });
+            valLbl->setScale(0.28f);
+            valLbl->setPosition({ cardW - 31.f, 10.f });
             card->addChild(valLbl);
             m_fields->m_pagesValueLabel = valLbl;
 
-            auto* plusSpr = ButtonSprite::create("+", "bigFont.fnt", "GJ_button_01.png", 0.6f);
-            plusSpr->setScale(0.42f);
+            auto* plusSpr = ButtonSprite::create("+", "bigFont.fnt", "GJ_button_01.png", 0.5f);
+            plusSpr->setScale(0.36f);
             auto* plusBtn = CCMenuItemSpriteExtra::create(plusSpr, this, menu_selector(AVSCommentSearchInfoLayer::onPagesIncrease));
-            plusBtn->setPosition({ cardW - 12.f, 11.f });
+            plusBtn->setPosition({ cardW - 12.f, 10.f });
             menu->addChild(plusBtn);
 
             cards.push_back({ h, card });
         }
 
         {
-            float h = 38.f;
+            float h = 34.f;
             auto* card = createFilterCard(cardW, h);
             auto* title = CCLabelBMFont::create("User", "goldFont.fnt");
-            title->setScale(0.36f);
+            title->setScale(0.31f);
             title->setAnchorPoint({ 0.f, 0.5f });
-            title->setPosition({ 6.f, h - 10.f });
+            title->setPosition({ 6.f, h - 9.f });
             card->addChild(title);
 
             auto* cube = SimplePlayer::create(1);
-            cube->setScale(0.42f);
-            cube->setPosition({ 14.f, 12.f });
+            cube->setScale(0.36f);
+            cube->setPosition({ 13.f, 10.f });
             cube->setVisible(false);
             card->addChild(cube, 3);
             m_fields->m_userCubePreview = cube;
 
-            auto* nameLbl = CCLabelBMFont::create("Any (tap to type)", "bigFont.fnt");
-            nameLbl->setScale(0.28f);
+            auto* nameLbl = CCLabelBMFont::create("Any (tap to set)", "bigFont.fnt");
+            nameLbl->setScale(0.25f);
             nameLbl->setColor({ 200, 200, 200 });
             nameLbl->setAnchorPoint({ 0.f, 0.5f });
-            nameLbl->setPosition({ 26.f, 12.f });
-            nameLbl->limitLabelWidth(cardW - 32.f, 0.28f, 0.1f);
+            nameLbl->setPosition({ 6.f, 10.f });
+            nameLbl->limitLabelWidth(cardW - 14.f, 0.25f, 0.1f);
             card->addChild(nameLbl, 3);
             m_fields->m_userPreviewLabel = nameLbl;
 
@@ -1138,20 +1162,20 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         }
 
         auto addCycleCard = [&](char const* labelText, CCLabelBMFont*& outVal, SEL_MenuHandler handler) {
-            float h = 30.f;
+            float h = 26.f;
             auto* card = createFilterCard(cardW, h);
 
             auto* title = CCLabelBMFont::create(labelText, "goldFont.fnt");
-            title->setScale(0.36f);
+            title->setScale(0.31f);
             title->setAnchorPoint({ 0.f, 0.5f });
             title->setPosition({ 6.f, h * 0.5f });
             card->addChild(title);
 
             auto* valLbl = CCLabelBMFont::create("Any", "bigFont.fnt");
-            valLbl->setScale(0.32f);
+            valLbl->setScale(0.26f);
             valLbl->setColor({ 140, 255, 160 });
             valLbl->setAnchorPoint({ 1.f, 0.5f });
-            valLbl->setPosition({ cardW - 8.f, h * 0.5f });
+            valLbl->setPosition({ cardW - 6.f, h * 0.5f });
             card->addChild(valLbl);
             outVal = valLbl;
 
@@ -1185,14 +1209,14 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         m_fields->m_sortValueLabel = sortVal;
 
         {
-            float h = 28.f;
+            float h = 26.f;
             auto* card = createFilterCard(cardW, h);
             auto* menu = CCMenu::create();
             menu->setPosition({ 0.f, 0.f });
             card->addChild(menu, 4);
 
-            auto* resetSpr = ButtonSprite::create("Reset Filters", "goldFont.fnt", "GJ_button_06.png", 0.7f);
-            resetSpr->setScale(0.48f);
+            auto* resetSpr = ButtonSprite::create("Reset Filters", "goldFont.fnt", "GJ_button_06.png", 0.6f);
+            resetSpr->setScale(0.42f);
             auto* resetBtn = CCMenuItemSpriteExtra::create(resetSpr, this, menu_selector(AVSCommentSearchInfoLayer::onClearSearchClicked));
             resetBtn->setPosition({ cardW * 0.5f, h * 0.5f });
             menu->addChild(resetBtn);
@@ -1214,6 +1238,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
             scrollLayer->m_contentLayer->addChild(c.node);
             curY -= cardGap;
         }
+        scrollLayer->m_contentLayer->setPosition({ 0.f, scrollH - contentH });
         scrollLayer->moveToTop();
         syncFilterCellLabels();
 
@@ -1223,7 +1248,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         sidebar->addChild(bottomMenu, 10);
 
         float bottomY = 23.f;
-        if (auto* profSpr = createButtonIcon("GJ_profileButton_001.png", "GJ_profileButton_001.png", 32.f)) {
+        if (auto* profSpr = createButtonIcon("profile.png"_spr, "GJ_profileButton_001.png", 32.f)) {
             auto* profBtn = CCMenuItemSpriteExtra::create(
                 profSpr,
                 this,
@@ -1234,16 +1259,31 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
             bottomMenu->addChild(profBtn);
         }
 
-        if (auto* playSpr = createPlayPauseSprite(false, 30.f)) {
-            auto* autoBtn = CCMenuItemSpriteExtra::create(
+        float autoX = sidebarWidth * 0.5f + 24.f;
+        if (auto* playSpr = createButtonIcon("GJ_playBtn2_001.png", "GJ_playBtn2_001.png", 30.f)) {
+            auto* playBtn = CCMenuItemSpriteExtra::create(
                 playSpr,
                 this,
                 menu_selector(AVSCommentSearchInfoLayer::onToggleAutoRefresh)
             );
-            autoBtn->setID("avs-auto-refresh-btn"_spr);
-            autoBtn->setPosition({ sidebarWidth * 0.5f + 24.f, bottomY });
-            bottomMenu->addChild(autoBtn);
-            m_fields->m_autoRefreshBtn = autoBtn;
+            playBtn->setID("avs-auto-refresh-play-btn"_spr);
+            playBtn->setPosition({ autoX, bottomY });
+            bottomMenu->addChild(playBtn);
+            m_fields->m_autoPlayBtn = playBtn;
+        }
+
+        if (auto* pauseSpr = createPauseCircleSprite(30.f)) {
+            auto* pauseBtn = CCMenuItemSpriteExtra::create(
+                pauseSpr,
+                this,
+                menu_selector(AVSCommentSearchInfoLayer::onToggleAutoRefresh)
+            );
+            pauseBtn->setID("avs-auto-refresh-pause-btn"_spr);
+            pauseBtn->setPosition({ autoX, bottomY });
+            pauseBtn->setVisible(false);
+            pauseBtn->setEnabled(false);
+            bottomMenu->addChild(pauseBtn);
+            m_fields->m_autoPauseBtn = pauseBtn;
         }
     }
 
