@@ -31,3 +31,13 @@ Initial release as "What's New?"
 * Fixed missing **Profile** button texture beside comments
 * Redesigned **Comment Search** into a dedicated left sidebar with a scrollable filter cell box, scalable page count, Profile shortcut, and circular **Play/Pause** auto-refresh toggle bypassing client-side cooldown
 * Improved **Shader**, **Object**, and **Particle** optimizations (plus optional **Reduce Decoration Glow** and **Force Strip High Detail** toggles)
+
+## v0.1.33
+* Fixed comment filter cells overflowing/shifting outside the sidebar scroll box and reduced card font sizes for readability
+* Fixed **Auto-Refresh** Play/Pause button shifting position and failing to revert back to Play
+* Fixed manual and live **Comment Refreshing** using `resetCommentTimersForLevelID`
+* Now this fuckass mod targets an actual image for the sidebar Profile button
+* Widened the **Comment Search Sidebar** info popup and updated its guide for the new UI
+* Added idle `ShaderLayer` FBO bypass, 2D (X+Y) decoration culling, and particle allocation optimization
+
+
