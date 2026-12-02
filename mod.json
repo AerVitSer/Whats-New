@@ -4,7 +4,7 @@
 		"win": "2.2091",
 		"android": "2.2091"
 	},
-	"version": "v0.1.32",
+	"version": "v0.1.33",
 	"id": "aervitser.avs-qol-utilities",
 	"name": "AVS QoL & Utilities",
 	"developer": "AerVitSer",
@@ -28,7 +28,8 @@
 			"resources/galric-bred.png",
 			"resources/remi-badge.png",
 			"resources/search-button.png",
-			"resources/info.png"
+			"resources/info.png",
+			"resources/profile.png"
 		],
 		"files": [
 			"resources/remi-squeak.ogg"
@@ -157,13 +158,13 @@
 		"optimize-shaders": {
 			"type": "bool",
 			"name": "Optimize Shaders",
-			"description": "Streamlines ShaderLayer GLSL precision on mobile GPUs and skips idle FBO passes.",
+			"description": "Bypasses idle ShaderLayer FBO passes and lowers mobile GLSL shader precision overhead without disabling shaders.",
 			"default": true
 		},
 		"optimize-objects": {
 			"type": "bool",
 			"name": "Optimize Objects & Particles",
-			"description": "Culls off-screen and invisible decoration objects and throttles heavy particle systems without affecting hitboxes or triggers.",
+			"description": "2D-culls off-screen and invisible decoration objects and optimizes particle allocations without removing objects or affecting hitboxes.",
 			"default": true
 		},
 		"reduce-object-glow": {
