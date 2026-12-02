@@ -253,11 +253,11 @@ class $modify(AVSOptimizedParticles, CCParticleSystemQuad) {
         bool m_skipToggle = false;
     };
 
-    bool initWithTotalParticles(unsigned int numberOfParticles) {
+    bool initWithTotalParticles(unsigned int numberOfParticles, bool p1) {
         if (g_optimizeObjects.load() && numberOfParticles > 64) {
             numberOfParticles = 64;
         }
-        return CCParticleSystemQuad::initWithTotalParticles(numberOfParticles);
+        return CCParticleSystemQuad::initWithTotalParticles(numberOfParticles, p1);
     }
 
     void update(float dt) {
