@@ -4,20 +4,16 @@
 		"win": "2.2091",
 		"android": "2.2091"
 	},
-	"version": "v0.1.3",
+	"version": "v0.1.3.1",
 	"id": "aervitser.avs-qol-utilities",
 	"name": "AVS QoL & Utilities",
 	"developer": "AerVitSer",
-	"description": "A modular Quality of Life bundle featuring What's New?, softbody icons, aspect ratio lock, blocked comment filtering, and more.",
+	"description": "A modular Quality of Life bundle featuring What's New?, comment search & filters, softbody icons, aspect ratio lock, shader/object optimizations, and more.",
 	"tags": ["enhancement", "interface", "utility", "offline"],
 	"dependencies": {
 		"geode.node-ids": ">=v1.24.0",
 		"dasshu.badgified": {
 			"version": ">=v1.0.5",
-			"required": false
-		},
-		"ninxout.options_api": {
-			"version": ">=v1.1.4",
 			"required": false
 		}
 	},
@@ -30,7 +26,9 @@
 			"resources/dream-bubble.png",
 			"resources/dream-dot.png",
 			"resources/galric-bred.png",
-			"resources/remi-badge.png"
+			"resources/remi-badge.png",
+			"resources/search-button.png",
+			"resources/info.png"
 		],
 		"files": [
 			"resources/remi-squeak.ogg"
@@ -86,6 +84,12 @@
 			"description": "Automatically hide comments from users on your blocked list.",
 			"default": true
 		},
+		"enable-comment-search": {
+			"type": "bool",
+			"name": "Comment Search & Profile Shortcut",
+			"description": "Adds a Discord-style search bar, filters, and a quick Profile button to comment sections.",
+			"default": true
+		},
 		"basement-easter-egg": {
 			"type": "bool",
 			"name": "Basement Easter Egg",
@@ -98,12 +102,50 @@
 			"description": "Give player icons jello-like softbody physics during gameplay. Purely cosmetic; hitboxes are untouched.",
 			"default": false
 		},
+		"softbody-intensity": {
+			"type": "float",
+			"name": "Softbody Intensity",
+			"description": "Controls how soft and deformable the jello physics are. Higher is softer.",
+			"default": 1.0,
+			"min": 0.2,
+			"max": 2.5,
+			"control": {
+				"slider": true,
+				"slider-step": 0.05,
+				"input": true
+			}
+		},
+		"softbody-elasticity": {
+			"type": "float",
+			"name": "Softbody Elasticity",
+			"description": "Controls how bouncy and springy the jello wobble is after impacts and turns.",
+			"default": 1.0,
+			"min": 0.1,
+			"max": 2.0,
+			"control": {
+				"slider": true,
+				"slider-step": 0.05,
+				"input": true
+			}
+		},
 		"aspect-ratio-lock": {
 			"type": "string",
 			"name": "Aspect Ratio Lock",
 			"description": "Lock levels to 16:9 or 4:3 with non-blocking letterbox/pillarbox bars.",
 			"default": "Off",
 			"one-of": ["Off", "16:9", "4:3"]
+		},
+		"optimize-shaders": {
+			"type": "bool",
+			"name": "Optimize Shaders",
+			"description": "Streamlines heavy ShaderLayer GLSL passes and skips idle FBO renders on budget devices.",
+			"default": true
+		},
+		"optimize-objects": {
+			"type": "bool",
+			"name": "Optimize Objects & Particles",
+			"description": "Skips invisible decoration draws and caps extreme particle bursts without affecting gameplay hitboxes or triggers.",
+			"default": true
 		},
 		"creator-badge": {
 			"type": "bool",

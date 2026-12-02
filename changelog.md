@@ -17,3 +17,11 @@ Initial release as "What's New?"
 * Added **Remi Squeak** tap interaction with rate-limiting and FMOD audio limiting in the basement
 * Added **Badgified** creator badge and **Options API** in-game toggles
 * Updated mod logo to be Remi (clarification: Remi is my OC that I use everywhere)
+
+## v0.1.3.1
+* Replaced broken Options API pause menu with direct **AVS QoL** buttons in both **Pause** and **Options** menus
+* Added **Softbody Intensity** and **Softbody Elasticity** snapping sliders + rotation-invariant momentum & Platformer jello physics
+* Added **Comment Search** (`search-button.png` + `info.png`) with Discord-style filters, rate-limit-safe streaming, auto-resolved user IDs with cube preview, and a side **Profile** button
+* Added **Shader & Object Optimizations** for smoother mobile performance
+* Fixed **Badgified** creator badge scaling on profiles/popups and comment placement
+* Renamed mod display title to **AVS QoL & Utilities**
