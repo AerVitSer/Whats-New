@@ -6,9 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <cstring>
 #include <string>
-#include <unordered_map>
 
 using namespace geode::prelude;
 
@@ -54,6 +52,71 @@ namespace {
     bool isNearZero(float v) {
         return std::abs(v) < 0.0004f;
     }
+
+    template <typename State>
+    bool hasAnyVisibleShaderEffect(State const& s) {
+        if constexpr (requires { s.m_radialBlurSize; }) {
+            if (!isNearZero(s.m_radialBlurSize)) return true;
+        }
+        if constexpr (requires { s.m_blurIntensity; }) {
+            if (!isNearZero(s.m_blurIntensity)) return true;
+        }
+        if constexpr (requires { s.m_motionBlurTargetX; s.m_motionBlurTargetY; }) {
+            if (!isNearZero(s.m_motionBlurTargetX) || !isNearZero(s.m_motionBlurTargetY)) return true;
+        }
+        if constexpr (requires { s.m_bulgeValue; }) {
+            if (!isNearZero(s.m_bulgeValue)) return true;
+        }
+        if constexpr (requires { s.m_pinchTargetX; s.m_pinchTargetY; }) {
+            if (!isNearZero(s.m_pinchTargetX) || !isNearZero(s.m_pinchTargetY)) return true;
+        }
+        if constexpr (requires { s.m_chromaticTargetX; s.m_chromaticTargetY; }) {
+            if (!isNearZero(s.m_chromaticTargetX) || !isNearZero(s.m_chromaticTargetY)) return true;
+        }
+        if constexpr (requires { s.m_grayscaleValue; }) {
+            if (!isNearZero(s.m_grayscaleValue)) return true;
+        }
+        if constexpr (requires { s.m_invertColorEditRGB; }) {
+            if (!isNearZero(s.m_invertColorEditRGB)) return true;
+        }
+        if constexpr (requires { s.m_hueShiftDegrees; }) {
+            if (!isNearZero(s.m_hueShiftDegrees)) return true;
+        }
+        if constexpr (requires { s.m_splitTargetRows; s.m_splitTargetCols; }) {
+            if (!isNearZero(s.m_splitTargetRows) || !isNearZero(s.m_splitTargetCols)) return true;
+        }
+        if constexpr (requires { s.m_pixelateTargetX; s.m_pixelateTargetY; }) {
+            if (!isNearZero(s.m_pixelateTargetX) || !isNearZero(s.m_pixelateTargetY)) return true;
+        }
+        if constexpr (requires { s.m_lensCircleSize; }) {
+            if (!isNearZero(s.m_lensCircleSize - 1.f) && !isNearZero(s.m_lensCircleSize)) return true;
+        }
+        if constexpr (requires { s.m_glitchStrength; }) {
+            if (!isNearZero(s.m_glitchStrength)) return true;
+        }
+        if constexpr (requires { s.m_cGEnable; }) {
+            if (s.m_cGEnable) return true;
+        }
+        if constexpr (requires { s.m_cGStrength; }) {
+            if (!isNearZero(s.m_cGStrength)) return true;
+        }
+        if constexpr (requires { s.m_sepiaValue; }) {
+            if (!isNearZero(s.m_sepiaValue)) return true;
+        }
+        if constexpr (requires { s.m_shockWaveStrength; }) {
+            if (!isNearZero(s.m_shockWaveStrength)) return true;
+        }
+        if constexpr (requires { s.m_shockWaveTime; }) {
+            if (s.m_shockWaveTime > 0.f) return true;
+        }
+        if constexpr (requires { s.m_colorChangeCR; s.m_colorChangeCG; s.m_colorChangeCB; s.m_colorChangeBR; s.m_colorChangeBG; s.m_colorChangeBB; }) {
+            if (!isNearZero(s.m_colorChangeCR - 1.f) || !isNearZero(s.m_colorChangeCG - 1.f) || !isNearZero(s.m_colorChangeCB - 1.f) ||
+                !isNearZero(s.m_colorChangeBR) || !isNearZero(s.m_colorChangeBG) || !isNearZero(s.m_colorChangeBB)) {
+                return true;
+            }
+        }
+        return false;
+    }
 }
 
 class $modify(AVSOptimizedGLProgram, CCGLProgram) {
@@ -75,60 +138,9 @@ class $modify(AVSOptimizedShaderLayer, ShaderLayer) {
 
         if (!m_state.m_usesShaders) return;
 
-        bool anyVisibleEffect = false;
-        if constexpr (requires { m_state.m_radialBlurValue; }) {
-            if (!isNearZero(m_state.m_radialBlurValue)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_motionBlurValue; }) {
-            if (!isNearZero(m_state.m_motionBlurValue)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_bulgeValue; }) {
-            if (!isNearZero(m_state.m_bulgeValue)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_pinchTargetX; m_state.m_pinchTargetY; }) {
-            if (!isNearZero(m_state.m_pinchTargetX) || !isNearZero(m_state.m_pinchTargetY)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_chromaticTargetX; m_state.m_chromaticTargetY; }) {
-            if (!isNearZero(m_state.m_chromaticTargetX) || !isNearZero(m_state.m_chromaticTargetY)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_grayscaleValue; }) {
-            if (!isNearZero(m_state.m_grayscaleValue)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_invertColorEditRGB; }) {
-            if (!isNearZero(m_state.m_invertColorEditRGB)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_hueShiftDegrees; }) {
-            if (!isNearZero(m_state.m_hueShiftDegrees)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_splitTargetRows; m_state.m_splitTargetCols; }) {
-            if (!isNearZero(m_state.m_splitTargetRows) || !isNearZero(m_state.m_splitTargetCols)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_pixelateTargetX; m_state.m_pixelateTargetY; }) {
-            if (!isNearZero(m_state.m_pixelateTargetX) || !isNearZero(m_state.m_pixelateTargetY)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_lensCircleSize; }) {
-            if (!isNearZero(m_state.m_lensCircleSize)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_glitchBot; m_state.m_glitchTop; }) {
-            if (!isNearZero(m_state.m_glitchBot) || !isNearZero(m_state.m_glitchTop)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_cGStrength; }) {
-            if (!isNearZero(m_state.m_cGStrength)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_sepiaValue; }) {
-            if (!isNearZero(m_state.m_sepiaValue)) anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_colorChangeCR; m_state.m_colorChangeCG; m_state.m_colorChangeCB; m_state.m_colorChangeBR; m_state.m_colorChangeBG; m_state.m_colorChangeBB; }) {
-            if (!isNearZero(m_state.m_colorChangeCR - 1.f) || !isNearZero(m_state.m_colorChangeCG - 1.f) || !isNearZero(m_state.m_colorChangeCB - 1.f) ||
-                !isNearZero(m_state.m_colorChangeBR) || !isNearZero(m_state.m_colorChangeBG) || !isNearZero(m_state.m_colorChangeBB)) {
-                anyVisibleEffect = true;
-            }
-        }
-        if (this->getActionManager() && this->getActionManager()->numberOfRunningActionsInTarget(this) > 0) {
+        bool anyVisibleEffect = hasAnyVisibleShaderEffect(m_state);
+        if (!anyVisibleEffect && this->getActionManager() && this->getActionManager()->numberOfRunningActionsInTarget(this) > 0) {
             anyVisibleEffect = true;
-        }
-        if constexpr (requires { m_state.m_shockWaveTime; }) {
-            if (m_state.m_shockWaveTime > 0.f) anyVisibleEffect = true;
         }
 
         if (!anyVisibleEffect) {
@@ -174,7 +186,7 @@ class $modify(AVSOptimizedParticles, CCParticleSystemQuad) {
                 if (auto* parent = this->getParent()) {
                     if (parent == pl->m_objectLayer) {
                         auto winSize = CCDirector::get()->getWinSize();
-                        auto camX = pl->m_gameState.m_cameraPosition2.x;
+                        auto camX = pl->m_gameState.m_cameraPosition.x;
                         float px = this->getPositionX();
                         if (px < camX - 260.f || px > camX + winSize.width + 260.f) {
                             if (this->getParticleCount() == 0) return;
