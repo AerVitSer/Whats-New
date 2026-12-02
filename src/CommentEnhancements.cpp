@@ -4,6 +4,7 @@
 #include <Geode/utils/NodeIDs.hpp>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -479,11 +480,11 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         Ref<CCArray> m_matches;
 
         bool m_searching = false;
-        bool m_streamPaused = false;
         int m_currentSearchPage = 0;
         int m_maxSearchPage = kDefaultMaxSearchPages - 1;
         int m_pagesScanned = 0;
         int m_consecutiveErrors = 0;
+        double m_pageRequestTime = 0.0;
         std::string m_pendingLookupQuery;
         ParsedCommentQuery m_activeQuery;
         std::optional<ResolvedUserInfo> m_resolvedUser;
@@ -585,22 +586,14 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
             return;
         }
 
+        using namespace std::chrono;
+        m_fields->m_pageRequestTime = duration<double>(steady_clock::now().time_since_epoch()).count();
         this->loadPage(m_fields->m_currentSearchPage, true);
     }
 
     void scheduleNextStreamPage(float delaySec) {
         this->unschedule(schedule_selector(AVSCommentSearchInfoLayer::onStreamStep));
         this->scheduleOnce(schedule_selector(AVSCommentSearchInfoLayer::onStreamStep), delaySec);
-    }
-
-    bool isPageLikelyCached(int page) {
-        auto* glm = GameLevelManager::sharedState();
-        if (!glm) return false;
-        auto* gm = GameManager::sharedState();
-        if (!gm) return false;
-        int keyId = this->getID();
-        auto key = glm->getCommentKey(keyId, page, m_itemCount, gm->getGameVariable("0069"), m_mode);
-        return glm->getStoredLevelComments(key.c_str()) != nullptr;
     }
 
     void onSearchClicked(CCObject*) {
@@ -817,6 +810,10 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
 
         if (!this->isCorrect(key)) return;
 
+        using namespace std::chrono;
+        double now = duration<double>(steady_clock::now().time_since_epoch()).count();
+        bool wasCached = (now - m_fields->m_pageRequestTime) < 0.025;
+
         m_fields->m_consecutiveErrors = 0;
         ++m_fields->m_pagesScanned;
 
@@ -856,7 +853,7 @@ class $modify(AVSCommentSearchInfoLayer, InfoLayer) {
         ++m_fields->m_currentSearchPage;
         updateStatusText(fmt::format("Scanning p.{} ({} hits)", m_fields->m_currentSearchPage + 1, m_fields->m_matches->count()));
 
-        float nextDelay = isPageLikelyCached(m_fields->m_currentSearchPage) ? 0.03f : kStreamDelaySec;
+        float nextDelay = wasCached ? 0.03f : kStreamDelaySec;
         scheduleNextStreamPage(nextDelay);
     }
 
