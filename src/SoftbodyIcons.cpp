@@ -12,19 +12,59 @@ namespace {
     constexpr int kGrid = 5;
     constexpr int kVertCount = kGrid * kGrid;
     constexpr int kIndexCount = (kGrid - 1) * (kGrid - 1) * 6;
-    constexpr float kCaptureSizePt = 84.f;
+    constexpr float kCaptureSizePt = 96.f;
     constexpr float kHalfSizePt = kCaptureSizePt * 0.5f;
-    constexpr float kMaxOffsetPt = 16.f;
+    constexpr float kMaxOffsetPt = 28.f;
     constexpr float kPi = 3.14159265f;
 
     std::atomic<bool> g_softbodyEnabled{ false };
     std::atomic<float> g_softbodyIntensity{ 1.0f };
     std::atomic<float> g_softbodyElasticity{ 1.0f };
+    std::atomic<float> g_softbodyGravity{ 1.0f };
+    std::atomic<float> g_softbodyVelStretch{ 1.0f };
+    std::atomic<float> g_softbodyMomentum{ 1.0f };
+    std::atomic<float> g_softbodyDamping{ 1.0f };
 
     float wrapAngleDeltaDeg(float delta) {
         while (delta > 180.f) delta -= 360.f;
         while (delta < -180.f) delta += 360.f;
         return delta;
+    }
+
+    template <typename P>
+    float getPlayerGravityMod(P* p) {
+        if constexpr (requires { p->m_gravityMod; }) {
+            return static_cast<float>(p->m_gravityMod);
+        } else {
+            return 1.f;
+        }
+    }
+
+    template <typename P>
+    float getPlayerVehicleScale(P* p) {
+        if constexpr (requires { p->m_vehicleSize; }) {
+            return std::clamp(static_cast<float>(p->m_vehicleSize), 0.4f, 1.5f);
+        } else {
+            return 1.f;
+        }
+    }
+
+    template <typename P>
+    CCNode* getDirectChildBatch(P* player, bool robot) {
+        if (robot) {
+            if constexpr (requires { player->m_robotBatchNode; }) {
+                if (player->m_robotBatchNode && player->m_robotBatchNode->getParent() == player) {
+                    return player->m_robotBatchNode;
+                }
+            }
+        } else {
+            if constexpr (requires { player->m_spiderBatchNode; }) {
+                if (player->m_spiderBatchNode && player->m_spiderBatchNode->getParent() == player) {
+                    return player->m_spiderBatchNode;
+                }
+            }
+        }
+        return nullptr;
     }
 
     struct SoftVertex {
@@ -132,8 +172,13 @@ namespace {
         void stepPhysics(PlayerObject* player, float dt) {
             if (!player || !player->m_mainLayer) return;
 
-            float intensity = std::clamp(g_softbodyIntensity.load(), 0.2f, 2.5f);
-            float elasticity = std::clamp(g_softbodyElasticity.load(), 0.1f, 2.0f);
+            float intensity = std::clamp(g_softbodyIntensity.load(), 0.2f, 10.0f);
+            float elasticity = std::clamp(g_softbodyElasticity.load(), 0.1f, 8.0f);
+            float gravMultSetting = std::clamp(g_softbodyGravity.load(), 0.0f, 4.0f);
+            float velStretchSetting = std::clamp(g_softbodyVelStretch.load(), 0.0f, 4.0f);
+            float momentumSetting = std::clamp(g_softbodyMomentum.load(), 0.0f, 4.0f);
+            float dampingSetting = std::clamp(g_softbodyDamping.load(), 0.2f, 3.0f);
+
             float stepDt = std::clamp(dt, 0.001f, 0.045f);
 
             float posX = player->getPositionX();
@@ -142,6 +187,10 @@ namespace {
             bool onGround = player->m_isOnGround;
             bool upsideDown = player->m_isUpsideDown;
             bool sideways = player->m_isSideways;
+            float gravMod = std::clamp(getPlayerGravityMod(player), 0.1f, 4.0f);
+            float gravDir = upsideDown ? -1.f : 1.f;
+            float vehScale = getPlayerVehicleScale(player);
+            float softScale = std::pow(intensity, 0.72f);
 
             if (!m_hasPrevState) {
                 m_prevPosX = posX;
@@ -168,74 +217,90 @@ namespace {
             float angVel = dRot / stepDt;
             float angAccel = (angVel - m_prevAngVel) / stepDt;
 
+            float impactGain = softScale * (0.65f + 0.35f * std::sqrt(gravMod)) * (0.75f + 0.25f * std::sqrt(elasticity));
             if (onGround && !m_wasOnGround) {
                 if (sideways) {
-                    float impact = std::clamp(std::abs(m_prevVelX) * 0.0011f, 0.14f, 0.45f) * intensity;
-                    m_wStrainVelX -= impact * 18.f * (0.7f + 0.3f * elasticity);
+                    float impact = std::clamp(std::abs(m_prevVelX) * 0.0012f, 0.14f, 0.65f) * impactGain;
+                    m_wStrainVelX -= impact * 18.f;
                 } else {
-                    float impact = std::clamp(std::abs(m_prevVelY) * 0.0011f, 0.14f, 0.45f) * intensity;
-                    m_wStrainVelY -= impact * 18.f * (0.7f + 0.3f * elasticity);
+                    float impact = std::clamp(std::abs(m_prevVelY) * 0.0012f, 0.14f, 0.65f) * impactGain;
+                    m_wStrainVelY -= impact * 18.f;
                 }
             } else if (!onGround && m_wasOnGround) {
                 if (sideways) {
-                    m_wStrainVelX += 4.8f * intensity;
+                    m_wStrainVelX += 4.8f * softScale * momentumSetting;
                 } else {
-                    m_wStrainVelY += 4.8f * intensity;
+                    m_wStrainVelY += 4.8f * softScale * momentumSetting;
                 }
             }
 
             if (upsideDown != m_wasUpsideDown || sideways != m_wasSideways) {
-                m_wStrainVelY -= 4.2f * intensity;
-                m_wInertiaVelX += std::clamp(-velX * 0.004f, -4.f, 4.f) * intensity;
+                float flipImpulse = 4.6f * softScale * gravMultSetting * gravMod;
+                if (sideways) {
+                    m_wStrainVelX -= flipImpulse;
+                } else {
+                    m_wStrainVelY -= flipImpulse;
+                }
+                m_wInertiaVelX += std::clamp(-velX * 0.004f, -5.f, 5.f) * softScale * momentumSetting;
             }
 
-            bool reversedX = (m_prevVelX * velX) < -2500.f;
+            bool reversedX = (m_prevVelX * velX) < -2200.f;
             bool suddenStopX = std::abs(m_prevVelX) > 90.f && std::abs(velX) < 25.f;
             if (reversedX) {
-                float dirImpulse = std::clamp((velX - m_prevVelX) * 0.009f, -9.f, 9.f) * intensity;
+                float dirImpulse = std::clamp((velX - m_prevVelX) * 0.010f, -14.f, 14.f) * softScale * momentumSetting;
                 m_wInertiaVelX -= dirImpulse;
-                m_wStrainVelX -= std::abs(dirImpulse) * 0.7f;
+                m_wStrainVelX -= std::abs(dirImpulse) * 0.65f;
             } else if (suddenStopX) {
-                float stopImpulse = std::clamp(m_prevVelX * 0.014f, -7.f, 7.f) * intensity;
+                float stopImpulse = std::clamp(m_prevVelX * 0.015f, -10.f, 10.f) * softScale * momentumSetting;
                 m_wInertiaVelX += stopImpulse;
                 m_wStrainVelX -= std::abs(stopImpulse) * 0.55f;
             }
 
-            float targetInertiaX = std::clamp((-accelX * 0.00014f - velX * 0.00028f) * intensity, -0.45f, 0.45f);
-            float targetInertiaY = std::clamp((-accelY * 0.00015f - velY * 0.00025f) * intensity, -0.45f, 0.45f);
-            float targetAngWhip = std::clamp((-angAccel * 0.000045f - angVel * 0.00022f) * intensity, -0.35f, 0.35f);
+            float gravSagMag = std::clamp(0.06f * gravMod * gravMultSetting * softScale * (onGround ? 1.25f : 0.45f) * vehScale, 0.f, 0.55f);
+            float targetStrainX = sideways ? -gravSagMag : 0.f;
+            float targetStrainY = sideways ? 0.f : -gravSagMag;
+
+            float speedStretch = std::clamp((std::abs(velY) * 0.00028f - std::abs(velX) * 0.00008f) * velStretchSetting * softScale, -0.35f, 0.55f);
+            targetStrainY += speedStretch;
+
+            float targetInertiaX = std::clamp((-accelX * 0.00016f * momentumSetting - velX * 0.00028f * velStretchSetting) * softScale, -0.75f, 0.75f);
+            float targetInertiaY = std::clamp((-accelY * 0.00017f * momentumSetting - velY * 0.00026f * velStretchSetting) * softScale, -0.75f, 0.75f);
+            float targetAngWhip = std::clamp((-angAccel * 0.00005f - angVel * 0.00024f) * softScale * momentumSetting, -0.60f, 0.60f);
 
             float angleRad = CC_DEGREES_TO_RADIANS(rotDeg);
             float cosA = std::cos(angleRad);
             float sinA = std::sin(angleRad);
 
-            constexpr int kSubsteps = 4;
-            float subDt = stepDt / static_cast<float>(kSubsteps);
-            float modeStiffness = 210.f / std::pow(intensity, 0.60f);
-            float modeDamping = 14.5f / std::pow(elasticity, 0.80f);
-            float vertStiffness = 290.f / std::pow(intensity, 0.50f);
-            float vertDamping = 18.0f / std::pow(elasticity, 0.75f);
+            int substeps = (intensity > 2.5f || elasticity > 2.0f) ? 6 : 4;
+            float subDt = stepDt / static_cast<float>(substeps);
 
-            for (int s = 0; s < kSubsteps; ++s) {
-                m_wStrainVelX += (-modeStiffness * m_wStrainX - modeDamping * m_wStrainVelX) * subDt;
-                m_wStrainX = std::clamp(m_wStrainX + m_wStrainVelX * subDt, -0.42f, 0.42f);
+            float stiffnessFactor = 1.f / std::pow(intensity, 0.52f);
+            float dampingFactor = dampingSetting / std::pow(elasticity, 0.72f);
+            float modeStiffness = std::clamp(210.f * stiffnessFactor, 38.f, 420.f);
+            float modeDamping = std::clamp(14.0f * dampingFactor, 2.2f, 38.f);
+            float vertStiffness = std::clamp(290.f * std::pow(intensity, -0.45f), 55.f, 520.f);
+            float vertDamping = std::clamp(17.5f * dampingFactor, 2.8f, 44.f);
 
-                m_wStrainVelY += (-modeStiffness * m_wStrainY - modeDamping * m_wStrainVelY) * subDt;
-                m_wStrainY = std::clamp(m_wStrainY + m_wStrainVelY * subDt, -0.42f, 0.42f);
+            for (int s = 0; s < substeps; ++s) {
+                m_wStrainVelX += ((targetStrainX - m_wStrainX) * modeStiffness - modeDamping * m_wStrainVelX) * subDt;
+                m_wStrainX = std::clamp(m_wStrainX + m_wStrainVelX * subDt, -0.68f, 0.75f);
+
+                m_wStrainVelY += ((targetStrainY - m_wStrainY) * modeStiffness - modeDamping * m_wStrainVelY) * subDt;
+                m_wStrainY = std::clamp(m_wStrainY + m_wStrainVelY * subDt, -0.68f, 0.75f);
 
                 m_wInertiaVelX += ((targetInertiaX - m_wInertiaX) * modeStiffness * 0.85f - modeDamping * m_wInertiaVelX) * subDt;
-                m_wInertiaX = std::clamp(m_wInertiaX + m_wInertiaVelX * subDt, -0.48f, 0.48f);
+                m_wInertiaX = std::clamp(m_wInertiaX + m_wInertiaVelX * subDt, -0.78f, 0.78f);
 
                 m_wInertiaVelY += ((targetInertiaY - m_wInertiaY) * modeStiffness * 0.85f - modeDamping * m_wInertiaVelY) * subDt;
-                m_wInertiaY = std::clamp(m_wInertiaY + m_wInertiaVelY * subDt, -0.48f, 0.48f);
+                m_wInertiaY = std::clamp(m_wInertiaY + m_wInertiaVelY * subDt, -0.78f, 0.78f);
 
                 m_angWhipVel += ((targetAngWhip - m_angWhip) * modeStiffness * 0.75f - modeDamping * m_angWhipVel) * subDt;
-                m_angWhip = std::clamp(m_angWhip + m_angWhipVel * subDt, -0.38f, 0.38f);
+                m_angWhip = std::clamp(m_angWhip + m_angWhipVel * subDt, -0.65f, 0.65f);
 
-                float worldScaleY = 1.f + m_wStrainY - m_wStrainX * 0.45f;
-                float worldScaleX = (1.f + m_wStrainX) / std::sqrt(std::max(0.50f, 1.f + m_wStrainY));
-                worldScaleX = std::clamp(worldScaleX, 0.58f, 1.55f);
-                worldScaleY = std::clamp(worldScaleY, 0.58f, 1.55f);
+                float worldScaleY = 1.f + m_wStrainY - m_wStrainX * 0.42f;
+                float worldScaleX = (1.f + m_wStrainX) / std::sqrt(std::max(0.40f, 1.f + m_wStrainY));
+                worldScaleX = std::clamp(worldScaleX, 0.44f, 1.85f);
+                worldScaleY = std::clamp(worldScaleY, 0.44f, 1.85f);
 
                 for (int j = 0; j < kGrid; ++j) {
                     float v = static_cast<float>(j) / static_cast<float>(kGrid - 1);
@@ -257,8 +322,12 @@ namespace {
                         float bulgeX = 1.f + (worldScaleX - 1.f) * (0.65f + 0.35f * std::cos(wyNorm * kPi * 0.5f));
                         float bulgeY = 1.f + (worldScaleY - 1.f) * (0.65f + 0.35f * std::cos(wxNorm * kPi * 0.5f));
 
-                        float defWx = wx * bulgeX + m_wInertiaX * (wyNorm * 14.f) + m_wInertiaX * (std::abs(wxNorm) * 4.f);
-                        float defWy = wy * bulgeY + m_wInertiaY * (wxNorm * 11.f) + m_wInertiaY * (std::abs(wyNorm) * 4.f);
+                        float gravFlare = sideways
+                            ? (1.f + gravSagMag * 0.35f * (1.f - wxNorm * gravDir))
+                            : (1.f + gravSagMag * 0.35f * (1.f - wyNorm * gravDir));
+
+                        float defWx = wx * bulgeX * (sideways ? 1.f : gravFlare) + m_wInertiaX * (wyNorm * 16.f * gravDir) + m_wInertiaX * (std::abs(wxNorm) * 4.f);
+                        float defWy = wy * bulgeY * (sideways ? gravFlare : 1.f) + m_wInertiaY * (wxNorm * 12.f) + m_wInertiaY * (std::abs(wyNorm) * 4.f);
 
                         float dwx = defWx - wx;
                         float dwy = defWy - wy;
@@ -267,8 +336,8 @@ namespace {
                         float localDy = dwx * sinA + dwy * cosA;
 
                         float r2 = xNorm * xNorm + yNorm * yNorm;
-                        localDx += -yNorm * m_angWhip * (5.f + 4.f * r2);
-                        localDy += xNorm * m_angWhip * (5.f + 4.f * r2);
+                        localDx += -yNorm * m_angWhip * (5.5f + 4.5f * r2);
+                        localDy += xNorm * m_angWhip * (5.5f + 4.5f * r2);
 
                         float tx = std::clamp(localDx, -kMaxOffsetPt, kMaxOffsetPt);
                         float ty = std::clamp(localDy, -kMaxOffsetPt, kMaxOffsetPt);
@@ -313,8 +382,8 @@ namespace {
                             if (count > 0) {
                                 float avgX = sumX / static_cast<float>(count);
                                 float avgY = sumY / static_cast<float>(count);
-                                m_ox[idx] = std::clamp(prevOx[idx] * 0.72f + avgX * 0.28f, -kMaxOffsetPt, kMaxOffsetPt);
-                                m_oy[idx] = std::clamp(prevOy[idx] * 0.72f + avgY * 0.28f, -kMaxOffsetPt, kMaxOffsetPt);
+                                m_ox[idx] = std::clamp(prevOx[idx] * 0.70f + avgX * 0.30f, -kMaxOffsetPt, kMaxOffsetPt);
+                                m_oy[idx] = std::clamp(prevOy[idx] * 0.70f + avgY * 0.30f, -kMaxOffsetPt, kMaxOffsetPt);
                             }
                         }
                     }
@@ -332,7 +401,7 @@ namespace {
             m_wasSideways = sideways;
         }
 
-        void captureIcon(PlayerObject* player) {
+        void captureIcon(PlayerObject* player, bool& hidRobotOut, bool& hidSpiderOut) {
             if (!player || !player->m_mainLayer) return;
 
             ensureRenderTarget();
@@ -346,6 +415,41 @@ namespace {
             float origSkewX = mainLayer->getSkewX();
             float origSkewY = mainLayer->getSkewY();
 
+            auto* robotBatch = getDirectChildBatch(player, true);
+            auto* spiderBatch = getDirectChildBatch(player, false);
+
+            CCPoint rOrigPos{}, sOrigPos{};
+            float rOrigRot = 0.f, sOrigRot = 0.f;
+            float rOrigSX = 1.f, rOrigSY = 1.f, sOrigSX = 1.f, sOrigSY = 1.f;
+            bool rWasVis = false, sWasVis = false;
+
+            if (robotBatch && (robotBatch->isVisible() || hidRobotOut)) {
+                rWasVis = true;
+                hidRobotOut = true;
+                rOrigPos = robotBatch->getPosition();
+                rOrigRot = robotBatch->getRotation();
+                rOrigSX = robotBatch->getScaleX();
+                rOrigSY = robotBatch->getScaleY();
+                robotBatch->setVisible(true);
+                robotBatch->setPosition({ kHalfSizePt, kHalfSizePt });
+                robotBatch->setRotation(0.f);
+                robotBatch->setScaleX(rOrigSX < 0.f ? -1.f : 1.f);
+                robotBatch->setScaleY(rOrigSY < 0.f ? -1.f : 1.f);
+            }
+            if (spiderBatch && (spiderBatch->isVisible() || hidSpiderOut)) {
+                sWasVis = true;
+                hidSpiderOut = true;
+                sOrigPos = spiderBatch->getPosition();
+                sOrigRot = spiderBatch->getRotation();
+                sOrigSX = spiderBatch->getScaleX();
+                sOrigSY = spiderBatch->getScaleY();
+                spiderBatch->setVisible(true);
+                spiderBatch->setPosition({ kHalfSizePt, kHalfSizePt });
+                spiderBatch->setRotation(0.f);
+                spiderBatch->setScaleX(sOrigSX < 0.f ? -1.f : 1.f);
+                spiderBatch->setScaleY(sOrigSY < 0.f ? -1.f : 1.f);
+            }
+
             mainLayer->setVisible(true);
             mainLayer->setPosition({ kHalfSizePt, kHalfSizePt });
             mainLayer->setRotation(0.f);
@@ -356,6 +460,8 @@ namespace {
 
             m_rt->beginWithClear(0.f, 0.f, 0.f, 0.f);
             mainLayer->visit();
+            if (rWasVis && robotBatch) robotBatch->visit();
+            if (sWasVis && spiderBatch) spiderBatch->visit();
             m_rt->end();
 
             mainLayer->setPosition(origPos);
@@ -365,6 +471,21 @@ namespace {
             mainLayer->setSkewX(origSkewX);
             mainLayer->setSkewY(origSkewY);
             mainLayer->setVisible(false);
+
+            if (rWasVis && robotBatch) {
+                robotBatch->setPosition(rOrigPos);
+                robotBatch->setRotation(rOrigRot);
+                robotBatch->setScaleX(rOrigSX);
+                robotBatch->setScaleY(rOrigSY);
+                robotBatch->setVisible(false);
+            }
+            if (sWasVis && spiderBatch) {
+                spiderBatch->setPosition(sOrigPos);
+                spiderBatch->setRotation(sOrigRot);
+                spiderBatch->setScaleX(sOrigSX);
+                spiderBatch->setScaleY(sOrigSY);
+                spiderBatch->setVisible(false);
+            }
 
             this->setPosition(origPos);
             this->setRotation(origRot);
@@ -421,6 +542,8 @@ namespace {
 class $modify(AVSSoftbodyPlayer, PlayerObject) {
     struct Fields {
         Ref<SoftbodyMeshNode> m_meshNode;
+        bool m_hidRobotBatch = false;
+        bool m_hidSpiderBatch = false;
     };
 
     void ensureMeshNode() {
@@ -436,6 +559,14 @@ class $modify(AVSSoftbodyPlayer, PlayerObject) {
     void restoreVanilla() {
         if (m_mainLayer) {
             m_mainLayer->setVisible(true);
+        }
+        if (m_fields->m_hidRobotBatch) {
+            if (auto* b = getDirectChildBatch(this, true)) b->setVisible(true);
+            m_fields->m_hidRobotBatch = false;
+        }
+        if (m_fields->m_hidSpiderBatch) {
+            if (auto* b = getDirectChildBatch(this, false)) b->setVisible(true);
+            m_fields->m_hidSpiderBatch = false;
         }
         if (m_fields->m_meshNode) {
             m_fields->m_meshNode->setVisible(false);
@@ -454,7 +585,7 @@ class $modify(AVSSoftbodyPlayer, PlayerObject) {
         if (!mesh) return;
 
         mesh->stepPhysics(this, dt);
-        mesh->captureIcon(this);
+        mesh->captureIcon(this, m_fields->m_hidRobotBatch, m_fields->m_hidSpiderBatch);
         mesh->setVisible(true);
     }
 
@@ -493,6 +624,10 @@ $on_mod(Loaded) {
     g_softbodyEnabled.store(mod->getSettingValue<bool>("softbody-icons"));
     g_softbodyIntensity.store(static_cast<float>(mod->getSettingValue<double>("softbody-intensity")));
     g_softbodyElasticity.store(static_cast<float>(mod->getSettingValue<double>("softbody-elasticity")));
+    g_softbodyGravity.store(static_cast<float>(mod->getSettingValue<double>("softbody-gravity")));
+    g_softbodyVelStretch.store(static_cast<float>(mod->getSettingValue<double>("softbody-velocity-stretch")));
+    g_softbodyMomentum.store(static_cast<float>(mod->getSettingValue<double>("softbody-momentum")));
+    g_softbodyDamping.store(static_cast<float>(mod->getSettingValue<double>("softbody-damping")));
 
     geode::listenForSettingChanges<bool>("softbody-icons", [](bool val) {
         g_softbodyEnabled.store(val);
@@ -502,5 +637,17 @@ $on_mod(Loaded) {
     });
     geode::listenForSettingChanges<double>("softbody-elasticity", [](double val) {
         g_softbodyElasticity.store(static_cast<float>(val));
+    });
+    geode::listenForSettingChanges<double>("softbody-gravity", [](double val) {
+        g_softbodyGravity.store(static_cast<float>(val));
+    });
+    geode::listenForSettingChanges<double>("softbody-velocity-stretch", [](double val) {
+        g_softbodyVelStretch.store(static_cast<float>(val));
+    });
+    geode::listenForSettingChanges<double>("softbody-momentum", [](double val) {
+        g_softbodyMomentum.store(static_cast<float>(val));
+    });
+    geode::listenForSettingChanges<double>("softbody-damping", [](double val) {
+        g_softbodyDamping.store(static_cast<float>(val));
     });
 }
