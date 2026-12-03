@@ -53,4 +53,17 @@ Initial release as "What's New?"
 * Fixed **Optimize Objects & Particles** (`updateVisibility`) re-showing trigger-hidden decorations and using un-transformed camera bounds, resolving random full-screen white/black flashes on Windows and misplaced objects around Dash 70% on Android
 * Fixed **Optimize Shaders** and **Optimize Decoration Triggers** by removing unsafe `ShaderLayer` FBO bypasses, restricting GLSL precision rewrites to mobile GLES shaders, preserving `updateOrientedBox()` for Area/Transform triggers, and resetting cached object states on `resetObject()`
 
+## v0.1.36
+* Added **Garage Icon Progress Bars** (`icon-progress-bars`) on locked icons, trails, ship fires, and animations, showing live progress for Stars, Moons, Coins, Demons, Diamonds, Shards, and Shop Orbs, plus clean fallback tags for Chests, Vaults, Gauntlets, Paths, Wraith, and the Tower
+* Added **Interactive Profile Stat Popups** (`profile-level-popups`) making Star, Moon, and Demon counts on your profile—as well as difficulty breakdowns inside `StarInfoPopup` and `DemonInfoPopup`—clickable to browse beaten Classic & Platformer levels with difficulty filters, sorting, and batched server fetching
+* Temporarily force-disabled and grayed out **Shader, Object, and Trigger Optimizations** in settings due to technical difficulties while keeping **Performance Monitor HUD** functional
+
+
+
+
+
+
+
+
+
 
