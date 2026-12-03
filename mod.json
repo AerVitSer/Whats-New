@@ -210,40 +210,70 @@
 			"one-of": ["Off", "16:9", "4:3"]
 		},
 		"optimize-shaders": {
+		"icon-progress-bars": {
+			"type": "bool",
+			"name": "Garage Icon Progress Bars",
+			"description": "Display progress bars on locked Garage icons showing exact unlock progress or chest/vault/gauntlet tags.",
+			"default": true
+		},
+		"profile-level-popups": {
+			"type": "bool",
+			"name": "Interactive Profile Stat Popups",
+			"description": "Make star, moon, and demon counts on your profile and breakdown popups clickable to view beaten levels.",
+			"default": true
+		},
+		"optimizations-notice": {
+			"type": "title",
+			"name": "Optimizations (Temporarily Unavailable)",
+			"description": "Performance optimizations are temporarily unavailable due to technical difficulties and have been force-disabled."
+		},
+		"optimize-shaders": {
 			"type": "bool",
 			"name": "Optimize Shaders",
-			"description": "Bypasses idle ShaderLayer FBO passes and lowers mobile GLSL shader precision overhead without downscaling or disabling shaders.",
-			"default": true
+			"description": "Temporarily unavailable due to technical difficulties.",
+			"default": false,
+			"enable-if": "saved:optimizations-available",
+			"enable-if-description": "Temporarily unavailable due to technical difficulties."
 		},
 		"shader-downscale": {
 			"type": "bool",
 			"name": "75% Shader Resolution (Smoothed)",
-			"description": "Renders post-process shaders at 75% resolution with bilinear smoothing to reduce mobile GPU load without blocky edges.",
-			"default": true
+			"description": "Temporarily unavailable due to technical difficulties.",
+			"default": false,
+			"enable-if": "saved:optimizations-available",
+			"enable-if-description": "Temporarily unavailable due to technical difficulties."
 		},
 		"optimize-objects": {
 			"type": "bool",
 			"name": "Optimize Objects & Particles",
-			"description": "Rotation-aware 2D culling for off-screen and invisible decoration, HUD label caching, and particle optimization without removing objects.",
-			"default": true
+			"description": "Temporarily unavailable due to technical difficulties.",
+			"default": false,
+			"enable-if": "saved:optimizations-available",
+			"enable-if-description": "Temporarily unavailable due to technical difficulties."
 		},
 		"optimize-triggers": {
 			"type": "bool",
 			"name": "Optimize Decoration Triggers",
-			"description": "Skips redundant hitbox box rebuilds and duplicate opacity updates on pure decoration objects during Move/Area triggers.",
-			"default": true
+			"description": "Temporarily unavailable due to technical difficulties.",
+			"default": false,
+			"enable-if": "saved:optimizations-available",
+			"enable-if-description": "Temporarily unavailable due to technical difficulties."
 		},
 		"reduce-object-glow": {
 			"type": "bool",
 			"name": "Reduce Decoration Glow",
-			"description": "Hides extra glow sprites on decoration objects to reduce mobile GPU overdraw.",
-			"default": false
+			"description": "Temporarily unavailable due to technical difficulties.",
+			"default": false,
+			"enable-if": "saved:optimizations-available",
+			"enable-if-description": "Temporarily unavailable due to technical difficulties."
 		},
 		"force-ldm-objects": {
 			"type": "bool",
 			"name": "Force Strip High Detail",
-			"description": "Hides High Detail decoration objects in levels even without Low Detail Mode enabled.",
-			"default": false
+			"description": "Temporarily unavailable due to technical difficulties.",
+			"default": false,
+			"enable-if": "saved:optimizations-available",
+			"enable-if-description": "Temporarily unavailable due to technical difficulties."
 		},
 		"perf-monitor": {
 			"type": "bool",
