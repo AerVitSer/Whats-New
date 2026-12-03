@@ -8,7 +8,7 @@
 	"id": "aervitser.avs-qol-utilities",
 	"name": "AVS QoL & Utilities",
 	"developer": "AerVitSer",
-	"description": "A modular Quality of Life bundle featuring What's New?, comment search & filters, softbody icons, aspect ratio lock, shader/trigger/object optimizations, and more.",
+	"description": "A modular Quality of Life bundle featuring What's New?, Garage icon progress bars, interactive profile stat popups, comment search & filters, softbody icons, aspect ratio lock, and more.",
 	"tags": ["enhancement", "interface", "utility", "offline"],
 	"dependencies": {
 		"geode.node-ids": ">=v1.24.0",
@@ -75,10 +75,22 @@
 			"description": "Ignore sudden unlocks of 40+ items at once so Icon Hack toggles do not flood your garage with 'New!' badges.",
 			"default": true
 		},
+		"icon-progress-bars": {
+			"type": "bool",
+			"name": "Garage Icon Progress Bars",
+			"description": "Display progress bars on locked Garage icons showing exact unlock progress or chest/vault/gauntlet tags.",
+			"default": true
+		},
 		"restore-profile-diamonds": {
 			"type": "bool",
 			"name": "Restore Profile Diamonds",
 			"description": "Display a player's diamond count back on the main profile stats bar.",
+			"default": true
+		},
+		"profile-level-popups": {
+			"type": "bool",
+			"name": "Interactive Profile Stat Popups",
+			"description": "Make star, moon, and demon counts on your profile and breakdown popups clickable to view beaten levels.",
 			"default": true
 		},
 		"hide-blocked-comments": {
@@ -208,19 +220,6 @@
 			"description": "Lock levels to 16:9 or 4:3 with non-blocking letterbox/pillarbox bars.",
 			"default": "Off",
 			"one-of": ["Off", "16:9", "4:3"]
-		},
-		"optimize-shaders": {
-		"icon-progress-bars": {
-			"type": "bool",
-			"name": "Garage Icon Progress Bars",
-			"description": "Display progress bars on locked Garage icons showing exact unlock progress or chest/vault/gauntlet tags.",
-			"default": true
-		},
-		"profile-level-popups": {
-			"type": "bool",
-			"name": "Interactive Profile Stat Popups",
-			"description": "Make star, moon, and demon counts on your profile and breakdown popups clickable to view beaten levels.",
-			"default": true
 		},
 		"optimizations-notice": {
 			"type": "title",
