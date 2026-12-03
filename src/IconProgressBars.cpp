@@ -66,7 +66,7 @@ namespace {
         int state = gsm->getItemUnlockState(itemID, unlockType);
 
         if (state >= 4 && state <= 8) {
-            if (auto* storeItem = gsm->getStoreItem(itemID, unlockType)) {
+            if (auto* storeItem = gsm->getStoreItem(itemID, static_cast<int>(unlockType))) {
                 int price = storeItem->m_price.value();
                 if (price > 0) {
                     auto key = storeItem->getCurrencyKey();
@@ -85,7 +85,7 @@ namespace {
         }
 
         if (state == 2) {
-            auto desc = gsm->getSpecialUnlockDescription(itemID, unlockType);
+            auto desc = gsm->getSpecialUnlockDescription(itemID, unlockType, false);
             auto tag = classifySpecialDescription(desc);
             out.color = { 255, 195, 70 };
             out.label = tag.empty() ? "Chest" : tag;
@@ -93,7 +93,7 @@ namespace {
         }
 
         if (state == 3) {
-            auto desc = gsm->getSpecialUnlockDescription(itemID, unlockType);
+            auto desc = gsm->getSpecialUnlockDescription(itemID, unlockType, false);
             auto tag = classifySpecialDescription(desc);
             out.color = { 225, 145, 255 };
             out.label = tag.empty() ? "Chest" : tag;
@@ -216,7 +216,7 @@ namespace {
             return out;
         }
 
-        auto specialDesc = gsm->getSpecialUnlockDescription(itemID, unlockType);
+        auto specialDesc = gsm->getSpecialUnlockDescription(itemID, unlockType, false);
         auto tag = classifySpecialDescription(specialDesc);
         if (!tag.empty()) {
             out.color = { 210, 175, 255 };
