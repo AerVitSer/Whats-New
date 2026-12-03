@@ -3,13 +3,12 @@
 #include <Geode/modify/ShaderLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
-#include <Geode/modify/GameObject.hpp>
+#include <Geode/modify/CCParticleSystem.hpp>
 #include <Geode/modify/CCParticleSystemQuad.hpp>
 #include <Geode/modify/CCLabelBMFont.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -169,24 +168,6 @@ namespace {
     }
 
     template <typename Obj>
-    bool getObjGlowVisible(Obj* obj) {
-        if constexpr (requires { obj->m_glowSprite; }) {
-            return obj->m_glowSprite ? obj->m_glowSprite->isVisible() : false;
-        } else {
-            return false;
-        }
-    }
-
-    template <typename Obj>
-    void setObjGlowVisible(Obj* obj, bool visible) {
-        if constexpr (requires { obj->m_glowSprite; }) {
-            if (obj->m_glowSprite) {
-                obj->m_glowSprite->setVisible(visible);
-            }
-        }
-    }
-
-    template <typename Obj>
     bool isObjHighDetail(Obj* obj) {
         if constexpr (requires { obj->m_isHighDetail; }) {
             return obj->m_isHighDetail;
@@ -195,42 +176,16 @@ namespace {
         }
     }
 
-    struct ObjectViewBounds {
-        float minX = 0.f;
-        float maxX = 0.f;
-        float minY = 0.f;
-        float maxY = 0.f;
-        float zoom = 1.f;
-        bool valid = false;
-    };
-
-    ObjectViewBounds computeObjectLayerViewBounds(PlayLayer* pl) {
-        ObjectViewBounds b;
-        if (!pl || !pl->m_objectLayer) return b;
-
-        auto winSize = CCDirector::get()->getWinSize();
-        if (winSize.width <= 0.f || winSize.height <= 0.f) return b;
-
-        auto* objLayer = pl->m_objectLayer;
-        b.zoom = std::max(0.1f, std::abs(objLayer->getScale()));
-
-        CCPoint p0 = objLayer->convertToNodeSpace({ 0.f, 0.f });
-        CCPoint p1 = objLayer->convertToNodeSpace({ winSize.width, 0.f });
-        CCPoint p2 = objLayer->convertToNodeSpace({ 0.f, winSize.height });
-        CCPoint p3 = objLayer->convertToNodeSpace({ winSize.width, winSize.height });
-
-        b.minX = std::min({ p0.x, p1.x, p2.x, p3.x });
-        b.maxX = std::max({ p0.x, p1.x, p2.x, p3.x });
-        b.minY = std::min({ p0.y, p1.y, p2.y, p3.y });
-        b.maxY = std::max({ p0.y, p1.y, p2.y, p3.y });
-
-        float pad = 160.f / b.zoom;
-        b.minX -= pad;
-        b.maxX += pad;
-        b.minY -= pad;
-        b.maxY += pad;
-        b.valid = true;
-        return b;
+    template <typename Obj>
+    void disableObjGlow(Obj* obj) {
+        if constexpr (requires { obj->m_hasNoGlow; }) {
+            obj->m_hasNoGlow = true;
+        }
+        if constexpr (requires { obj->m_glowSprite; }) {
+            if (obj->m_glowSprite) {
+                obj->m_glowSprite->setVisible(false);
+            }
+        }
     }
 }
 
@@ -263,34 +218,6 @@ class $modify(AVSOptimizedShaderLayer, ShaderLayer) {
     }
 };
 
-class $modify(AVSOptimizedGameObject, GameObject) {
-    struct Fields {
-        bool m_hasCachedOpacity = false;
-        GLubyte m_cachedOpacity = 255;
-        bool m_culledByAVS = false;
-        bool m_hidGlowByAVS = false;
-        bool m_prevGlowVisible = false;
-    };
-
-    void setOpacity(unsigned char opacity) {
-        if (g_optimizeTriggers.load() && static_cast<int>(m_objectType) == 7) {
-            if (m_fields->m_hasCachedOpacity && m_fields->m_cachedOpacity == opacity && this->getOpacity() == opacity) {
-                return;
-            }
-        }
-        m_fields->m_cachedOpacity = opacity;
-        m_fields->m_hasCachedOpacity = true;
-        GameObject::setOpacity(opacity);
-    }
-
-    void resetObject() {
-        m_fields->m_hasCachedOpacity = false;
-        m_fields->m_culledByAVS = false;
-        m_fields->m_hidGlowByAVS = false;
-        GameObject::resetObject();
-    }
-};
-
 class $modify(AVSOptimizedBGL, GJBaseGameLayer) {
     void processMoveActionsStep(float dt, bool p1) {
         bool measure = g_perfMonitor.load();
@@ -302,11 +229,27 @@ class $modify(AVSOptimizedBGL, GJBaseGameLayer) {
             PerfStats::get().frameTrigMs += (nowSeconds() - t0) * 1000.0;
         }
     }
+
+    void visit() {
+        GJBaseGameLayer::visit();
+
+        auto* pl = PlayLayer::get();
+        if (!pl || this != pl) return;
+
+        auto* hud = typeinfo_cast<PerfMonitorHUD*>(pl->getChildByID("avs-perf-monitor-hud"_spr));
+        if (g_perfMonitor.load() || (hud && hud->isVisible())) {
+            double now = nowSeconds();
+            PerfStats::get().resetFrameAccumulators(now);
+            if (hud) {
+                hud->tickAndRefresh(now);
+            }
+        }
+    }
 };
 
 class $modify(AVSOptimizedPlayLayer, PlayLayer) {
     struct Fields {
-        Ref<PerfMonitorHUD> m_perfHud;
+        FMOD::Sound* m_prewarmedCheckpoint = nullptr;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -318,38 +261,39 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
         hud->setPosition({ 6.f, winSize.height - 6.f });
         hud->setVisible(g_perfMonitor.load());
         this->addChild(hud, 250);
-        m_fields->m_perfHud = hud;
 
         return true;
+    }
+
+    void addObject(GameObject* obj) {
+        PlayLayer::addObject(obj);
+
+        if (!obj || static_cast<int>(obj->m_objectType) != 7) return;
+
+        if (g_reduceGlow.load()) {
+            disableObjGlow(obj);
+        }
+        if (g_forceLdm.load() && isObjHighDetail(obj)) {
+            obj->m_isHide = true;
+            obj->setVisible(false);
+        }
     }
 
     void setupHasCompleted() {
         PlayLayer::setupHasCompleted();
 
-        if (g_optimizeObjects.load()) {
+        if (g_optimizeObjects.load() && !m_fields->m_prewarmedCheckpoint) {
             if (auto* engine = FMODAudioEngine::sharedEngine()) {
-                auto chkPath = std::string("checkpoint01.ogg");
                 if (auto* sys = engine->m_system) {
-                    FMOD::Sound* tmp = nullptr;
-                    auto full = CCFileUtils::sharedFileUtils()->fullPathForFilename(chkPath.c_str(), false);
+                    auto full = CCFileUtils::sharedFileUtils()->fullPathForFilename("checkpoint01.ogg", false);
                     if (!full.empty()) {
+                        FMOD::Sound* tmp = nullptr;
                         if (sys->createSound(full.c_str(), FMOD_DEFAULT | FMOD_CREATESAMPLE, nullptr, &tmp) == FMOD_OK && tmp) {
-                            tmp->release();
+                            m_fields->m_prewarmedCheckpoint = tmp;
                         }
                     }
                 }
             }
-        }
-    }
-
-    void markCheckpoint() {
-        bool measure = g_perfMonitor.load();
-        double t0 = measure ? nowSeconds() : 0.0;
-
-        PlayLayer::markCheckpoint();
-
-        if (measure) {
-            PerfStats::get().lastCheckpointMs = (nowSeconds() - t0) * 1000.0;
         }
     }
 
@@ -359,92 +303,28 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
 
         PlayLayer::updateVisibility(dt);
 
-        bool optObj = g_optimizeObjects.load();
-        bool stripGlow = g_reduceGlow.load();
-        bool forceLdm = g_forceLdm.load();
-
-        if (optObj || stripGlow || forceLdm) {
-            auto view = computeObjectLayerViewBounds(this);
-            int count = std::min<int>(m_activeObjectsCount, static_cast<int>(m_activeObjects.size()));
-
-            for (int i = 0; i < count; ++i) {
-                auto* obj = m_activeObjects[i];
-                if (!obj) continue;
-                if (static_cast<int>(obj->m_objectType) != 7) continue;
-
-                auto* avsObj = static_cast<AVSOptimizedGameObject*>(obj);
-
-                if (forceLdm && isObjHighDetail(obj)) {
-                    if (obj->isVisible()) {
-                        avsObj->m_fields->m_culledByAVS = true;
-                        obj->setVisible(false);
-                    }
-                    setObjGlowVisible(obj, false);
-                    continue;
-                }
-
-                if (optObj) {
-                    bool zeroScale = std::abs(obj->getScaleX()) < 0.001f || std::abs(obj->getScaleY()) < 0.001f;
-                    bool invisibleState = obj->getOpacity() <= 2 || obj->m_isHide || zeroScale;
-
-                    bool offscreen = false;
-                    if (!invisibleState && view.valid) {
-                        auto const& csize = obj->getContentSize();
-                        float halfW = csize.width * std::abs(obj->getScaleX()) * 0.5f + 48.f;
-                        float halfH = csize.height * std::abs(obj->getScaleY()) * 0.5f + 48.f;
-                        float ox = obj->getPositionX();
-                        float oy = obj->getPositionY();
-                        offscreen = (ox + halfW < view.minX || ox - halfW > view.maxX || oy + halfH < view.minY || oy - halfH > view.maxY);
-                    }
-
-                    if (invisibleState || offscreen) {
-                        if (obj->isVisible()) {
-                            avsObj->m_fields->m_culledByAVS = true;
-                            obj->setVisible(false);
-                        }
-                        if (!avsObj->m_fields->m_hidGlowByAVS) {
-                            avsObj->m_fields->m_prevGlowVisible = getObjGlowVisible(obj);
-                            avsObj->m_fields->m_hidGlowByAVS = true;
-                        }
-                        setObjGlowVisible(obj, false);
-                        continue;
-                    }
-
-                    if (avsObj->m_fields->m_culledByAVS) {
-                        avsObj->m_fields->m_culledByAVS = false;
-                        if (!obj->m_isDisabled) {
-                            obj->setVisible(true);
-                        }
-                    }
-                    if (avsObj->m_fields->m_hidGlowByAVS) {
-                        avsObj->m_fields->m_hidGlowByAVS = false;
-                        if (!stripGlow) {
-                            setObjGlowVisible(obj, avsObj->m_fields->m_prevGlowVisible);
-                        }
-                    }
-                }
-
-                if (stripGlow) {
-                    setObjGlowVisible(obj, false);
-                }
-            }
-        }
-
         if (measure) {
             PerfStats::get().frameVisMs += (nowSeconds() - t0) * 1000.0;
         }
     }
 
-    void visit() {
-        PlayLayer::visit();
+    void storeCheckpoint(CheckpointObject* cp) {
+        bool measure = g_perfMonitor.load();
+        double t0 = measure ? nowSeconds() : 0.0;
 
-        double now = (g_perfMonitor.load() || (m_fields->m_perfHud && m_fields->m_perfHud->isVisible())) ? nowSeconds() : 0.0;
-        if (now > 0.0) {
-            PerfStats::get().resetFrameAccumulators(now);
-            if (m_fields->m_perfHud) {
-                m_fields->m_perfHud->tickAndRefresh(now);
-            }
+        PlayLayer::storeCheckpoint(cp);
+
+        if (measure) {
+            PerfStats::get().lastCheckpointMs = (nowSeconds() - t0) * 1000.0;
         }
+    }
+
+    void onExit() {
+        if (m_fields->m_prewarmedCheckpoint) {
+            m_fields->m_prewarmedCheckpoint->release();
+            m_fields->m_prewarmedCheckpoint = nullptr;
+        }
+        PlayLayer::onExit();
     }
 };
 
@@ -452,7 +332,8 @@ class $modify(AVSOptimizedLabelBMFont, CCLabelBMFont) {
     void setString(char const* newString, bool needUpdateLabel) {
         if (g_optimizeObjects.load() && newString) {
             if (auto* pl = PlayLayer::get()) {
-                if (this->getParent() == pl && this->getChildrenCount() > 0) {
+                auto* parent = this->getParent();
+                if ((parent == pl || parent == pl->m_uiLayer) && this->getChildrenCount() > 0) {
                     if (auto* cur = this->getString()) {
                         if (std::strcmp(cur, newString) == 0) {
                             return;
@@ -465,69 +346,27 @@ class $modify(AVSOptimizedLabelBMFont, CCLabelBMFont) {
     }
 };
 
-class $modify(AVSOptimizedParticles, CCParticleSystemQuad) {
-    struct Fields {
-        float m_accumDt = 0.f;
-        bool m_skipToggle = false;
-    };
-
-    bool initWithTotalParticles(unsigned int numberOfParticles, bool p1) {
-        if (g_optimizeObjects.load() && numberOfParticles > 64) {
-            numberOfParticles = 64;
-        }
-        return CCParticleSystemQuad::initWithTotalParticles(numberOfParticles, p1);
-    }
-
+class $modify(AVSOptimizedParticleSystem, CCParticleSystem) {
     void update(float dt) {
         bool measure = g_perfMonitor.load();
         double t0 = measure ? nowSeconds() : 0.0;
 
-        if (g_optimizeObjects.load()) {
-            if (auto* pl = PlayLayer::get()) {
-                if (this->getParticleCount() == 0 && !this->isActive()) {
-                    if (measure) PerfStats::get().framePartMs += (nowSeconds() - t0) * 1000.0;
-                    return;
-                }
-
-                if (auto* parent = this->getParent()) {
-                    if (parent == pl->m_objectLayer) {
-                        auto view = computeObjectLayerViewBounds(pl);
-                        if (view.valid && this->getParticleCount() == 0) {
-                            float px = this->getPositionX();
-                            float py = this->getPositionY();
-                            float extra = 100.f / view.zoom;
-                            if (px < view.minX - extra || px > view.maxX + extra ||
-                                py < view.minY - extra || py > view.maxY + extra) {
-                                if (measure) PerfStats::get().framePartMs += (nowSeconds() - t0) * 1000.0;
-                                return;
-                            }
-                        }
-
-                        if (dt < 0.025f) {
-                            m_fields->m_accumDt += dt;
-                            m_fields->m_skipToggle = !m_fields->m_skipToggle;
-                            if (m_fields->m_skipToggle) {
-                                if (measure) PerfStats::get().framePartMs += (nowSeconds() - t0) * 1000.0;
-                                return;
-                            }
-                            float stepped = m_fields->m_accumDt;
-                            m_fields->m_accumDt = 0.f;
-                            CCParticleSystemQuad::update(stepped);
-                            if (measure) PerfStats::get().framePartMs += (nowSeconds() - t0) * 1000.0;
-                            return;
-                        }
-                    }
-                }
+        if (g_optimizeTriggers.load() && PlayLayer::get()) {
+            if (!this->isActive() && this->getParticleCount() == 0) {
+                if (measure) PerfStats::get().framePartMs += (nowSeconds() - t0) * 1000.0;
+                return;
             }
         }
 
-        CCParticleSystemQuad::update(dt);
+        CCParticleSystem::update(dt);
 
         if (measure) {
             PerfStats::get().framePartMs += (nowSeconds() - t0) * 1000.0;
         }
     }
+};
 
+class $modify(AVSOptimizedParticleQuad, CCParticleSystemQuad) {
     void draw() {
         if (g_optimizeObjects.load()) {
             if (!this->isVisible() || this->getParticleCount() == 0 || this->getOpacity() <= 2) return;
