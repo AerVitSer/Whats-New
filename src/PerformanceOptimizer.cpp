@@ -3,17 +3,17 @@
 #include <Geode/modify/ShaderLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
-#include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/CCParticleSystem.hpp>
 #include <Geode/modify/CCParticleSystemQuad.hpp>
 #include <Geode/modify/CCLabelBMFont.hpp>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 using namespace geode::prelude;
@@ -46,10 +46,24 @@ namespace {
             return instance;
         }
 
+        void clearAll() {
+            frameTrigMs = 0.0;
+            frameVisMs = 0.0;
+            frameShadMs = 0.0;
+            framePartMs = 0.0;
+            emaFrameMs = 16.6;
+            emaTrigMs = 0.0;
+            emaVisMs = 0.0;
+            emaShadMs = 0.0;
+            emaPartMs = 0.0;
+            lastCheckpointMs = 0.0;
+            lastFrameEpoch = 0.0;
+        }
+
         void resetFrameAccumulators(double nowSec) {
             if (lastFrameEpoch > 0.0) {
                 double dtMs = (nowSec - lastFrameEpoch) * 1000.0;
-                if (dtMs > 0.5 && dtMs < 500.0) {
+                if (dtMs > 0.5 && dtMs < 5000.0) {
                     emaFrameMs = emaFrameMs * 0.85 + dtMs * 0.15;
                 }
             }
@@ -164,10 +178,14 @@ namespace {
                 "precision highp float;",
                 "#ifdef GL_ES\nprecision mediump float;\n#endif"
             );
+        } else if (src.find("precision mediump float;") == std::string::npos) {
+            src = "#ifdef GL_ES\nprecision mediump float;\n#endif\n" + src;
         }
 
+        replaceAll(src, "highp float", "mediump float");
         replaceAll(src, "highp vec3", "mediump vec3");
         replaceAll(src, "highp vec4", "mediump vec4");
+        replaceAll(src, "varying vec2 v_texCoord;", "varying highp vec2 v_texCoord;");
 
         return src;
     }
@@ -215,15 +233,6 @@ namespace {
     int getInstTargetID(Inst const& inst) {
         if constexpr (requires { inst.m_targetID; }) {
             return inst.m_targetID;
-        } else {
-            return 0;
-        }
-    }
-
-    template <typename Inst>
-    int getInstTargetGroupIndex(Inst const& inst) {
-        if constexpr (requires { inst.m_targetGroupIndex; }) {
-            return inst.m_targetGroupIndex;
         } else {
             return 0;
         }
@@ -312,30 +321,32 @@ class $modify(AVSOptimizedShaderLayer, ShaderLayer) {
     }
 };
 
-class $modify(AVSOptimizedSectionObject, GameObject) {
-    struct Fields {
-        bool m_pendingSectionUpdate = false;
-    };
-
-    void resetObject() {
-        m_fields->m_pendingSectionUpdate = false;
-        GameObject::resetObject();
-    }
-};
-
 class $modify(AVSOptimizedBGL, GJBaseGameLayer) {
     struct Fields {
         bool m_inNonFinalSubstep = false;
         bool m_timingTrig = false;
-        std::unordered_map<int, bool> m_pureDecoGroupCache;
+        bool m_isPlayLayer = false;
+        bool m_checkedPlayLayer = false;
+        std::array<int8_t, 10000> m_pureDecoGroupCache;
         std::vector<GameObject*> m_deferredSectionObjects;
     };
 
+    bool checkIsPlayLayer() {
+        if (!m_fields->m_checkedPlayLayer) {
+            m_fields->m_checkedPlayLayer = true;
+            m_fields->m_isPlayLayer = (PlayLayer::get() != nullptr);
+            m_fields->m_pureDecoGroupCache.fill(-1);
+            m_fields->m_deferredSectionObjects.reserve(512);
+        }
+        return m_fields->m_isPlayLayer;
+    }
+
     bool isGroupPureDeco(int groupID) {
-        if (groupID <= 0) return false;
-        auto it = m_fields->m_pureDecoGroupCache.find(groupID);
-        if (it != m_fields->m_pureDecoGroupCache.end()) {
-            return it->second;
+        if (groupID <= 0 || groupID >= static_cast<int>(m_fields->m_pureDecoGroupCache.size())) return false;
+
+        int8_t cached = m_fields->m_pureDecoGroupCache[groupID];
+        if (cached >= 0) {
+            return cached == 1;
         }
 
         auto* arr = this->getGroup(groupID);
@@ -350,48 +361,45 @@ class $modify(AVSOptimizedBGL, GJBaseGameLayer) {
             }
         }
 
-        m_fields->m_pureDecoGroupCache[groupID] = pure;
+        m_fields->m_pureDecoGroupCache[groupID] = pure ? 1 : 0;
         return pure;
     }
 
     void flushDeferredSections() {
-        if (m_fields->m_deferredSectionObjects.empty()) return;
+        auto& vec = m_fields->m_deferredSectionObjects;
+        if (vec.empty()) return;
 
         bool prev = m_fields->m_inNonFinalSubstep;
         m_fields->m_inNonFinalSubstep = false;
-        for (auto* obj : m_fields->m_deferredSectionObjects) {
-            if (!obj) continue;
-            auto* avsObj = static_cast<AVSOptimizedSectionObject*>(obj);
-            if (avsObj->m_fields->m_pendingSectionUpdate) {
-                avsObj->m_fields->m_pendingSectionUpdate = false;
+
+        std::sort(vec.begin(), vec.end());
+        vec.erase(std::unique(vec.begin(), vec.end()), vec.end());
+        for (auto* obj : vec) {
+            if (obj) {
                 GJBaseGameLayer::updateObjectSection(obj);
             }
         }
-        m_fields->m_deferredSectionObjects.clear();
+        vec.clear();
         m_fields->m_inNonFinalSubstep = prev;
     }
 
     void resetLevelVariables() {
         m_fields->m_deferredSectionObjects.clear();
-        m_fields->m_pureDecoGroupCache.clear();
+        m_fields->m_pureDecoGroupCache.fill(-1);
         m_fields->m_inNonFinalSubstep = false;
+        m_fields->m_checkedPlayLayer = false;
         GJBaseGameLayer::resetLevelVariables();
     }
 
     void updateObjectSection(GameObject* obj) {
-        if (g_optimizeTriggers.load() && m_fields->m_inNonFinalSubstep && PlayLayer::get()) {
+        if (g_optimizeTriggers.load() && m_fields->m_inNonFinalSubstep && checkIsPlayLayer()) {
             if (obj && static_cast<int>(obj->m_objectType) == 7) {
-                auto* avsObj = static_cast<AVSOptimizedSectionObject*>(obj);
-                if (!avsObj->m_fields->m_pendingSectionUpdate) {
-                    avsObj->m_fields->m_pendingSectionUpdate = true;
-                    m_fields->m_deferredSectionObjects.push_back(obj);
+                auto& vec = m_fields->m_deferredSectionObjects;
+                if (vec.empty() || vec.back() != obj) {
+                    vec.push_back(obj);
                 }
                 return;
             }
-        }
-
-        if (obj) {
-            static_cast<AVSOptimizedSectionObject*>(obj)->m_fields->m_pendingSectionUpdate = false;
         }
         GJBaseGameLayer::updateObjectSection(obj);
     }
@@ -400,7 +408,7 @@ class $modify(AVSOptimizedBGL, GJBaseGameLayer) {
         bool measure = g_perfMonitor.load() && !m_fields->m_timingTrig;
         double t0 = measure ? nowSeconds() : 0.0;
 
-        bool optTrig = g_optimizeTriggers.load() && !isLastStep && PlayLayer::get() != nullptr;
+        bool optTrig = g_optimizeTriggers.load() && !isLastStep && checkIsPlayLayer();
         std::vector<bool*> pausedPtrs;
 
         if (optTrig) {
@@ -408,7 +416,6 @@ class $modify(AVSOptimizedBGL, GJBaseGameLayer) {
                 for (auto& inst : vec) {
                     if (inst.m_paused) continue;
                     if (!hasEmptyAnimMap(inst)) continue;
-                    if (getInstTargetGroupIndex(inst) > 0) continue;
                     int gid = getInstTargetID(inst);
                     if (isGroupPureDeco(gid)) {
                         inst.m_paused = true;
@@ -477,6 +484,8 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
+        PerfStats::get().clearAll();
+
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
 
         auto winSize = CCDirector::get()->getWinSize();
@@ -488,6 +497,11 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
         m_fields->m_perfHud = hud;
 
         return true;
+    }
+
+    void resetLevel() {
+        PerfStats::get().clearAll();
+        PlayLayer::resetLevel();
     }
 
     void addObject(GameObject* obj) {
