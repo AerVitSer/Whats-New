@@ -150,7 +150,7 @@ namespace {
             && src.find("texture2D") != std::string::npos
             && (src.find("v_texCoord") != std::string::npos || src.find("_textureScale") != std::string::npos);
 
-        if (!looksPostProcess) {
+        if (!looksPostProcess || src.find("#version") != std::string::npos) {
             return src;
         }
 
@@ -160,85 +160,21 @@ namespace {
                 "precision highp float;",
                 "#ifdef GL_ES\nprecision mediump float;\n#endif"
             );
-        } else if (src.find("precision mediump float;") == std::string::npos) {
-            src = "#ifdef GL_ES\nprecision mediump float;\n#endif\n" + src;
         }
 
-        replaceAll(src, "highp float", "mediump float");
         replaceAll(src, "highp vec3", "mediump vec3");
         replaceAll(src, "highp vec4", "mediump vec4");
-        replaceAll(src, "varying vec2 v_texCoord;", "varying highp vec2 v_texCoord;");
 
         return src;
     }
 
-    bool isNearZero(float v) {
-        return std::abs(v) < 0.0004f;
-    }
-
-    template <typename State>
-    bool hasAnyVisibleShaderEffect(State const& s) {
-        if constexpr (requires { s.m_radialBlurSize; }) {
-            if (!isNearZero(s.m_radialBlurSize)) return true;
+    template <typename Obj>
+    bool getObjGlowVisible(Obj* obj) {
+        if constexpr (requires { obj->m_glowSprite; }) {
+            return obj->m_glowSprite ? obj->m_glowSprite->isVisible() : false;
+        } else {
+            return false;
         }
-        if constexpr (requires { s.m_blurIntensity; }) {
-            if (!isNearZero(s.m_blurIntensity)) return true;
-        }
-        if constexpr (requires { s.m_motionBlurTargetX; s.m_motionBlurTargetY; }) {
-            if (!isNearZero(s.m_motionBlurTargetX) || !isNearZero(s.m_motionBlurTargetY)) return true;
-        }
-        if constexpr (requires { s.m_bulgeValue; }) {
-            if (!isNearZero(s.m_bulgeValue)) return true;
-        }
-        if constexpr (requires { s.m_pinchTargetX; s.m_pinchTargetY; }) {
-            if (!isNearZero(s.m_pinchTargetX) || !isNearZero(s.m_pinchTargetY)) return true;
-        }
-        if constexpr (requires { s.m_chromaticTargetX; s.m_chromaticTargetY; }) {
-            if (!isNearZero(s.m_chromaticTargetX) || !isNearZero(s.m_chromaticTargetY)) return true;
-        }
-        if constexpr (requires { s.m_grayscaleValue; }) {
-            if (!isNearZero(s.m_grayscaleValue)) return true;
-        }
-        if constexpr (requires { s.m_invertColorEditRGB; }) {
-            if (!isNearZero(s.m_invertColorEditRGB)) return true;
-        }
-        if constexpr (requires { s.m_hueShiftDegrees; }) {
-            if (!isNearZero(s.m_hueShiftDegrees)) return true;
-        }
-        if constexpr (requires { s.m_splitTargetRows; s.m_splitTargetCols; }) {
-            if (!isNearZero(s.m_splitTargetRows) || !isNearZero(s.m_splitTargetCols)) return true;
-        }
-        if constexpr (requires { s.m_pixelateTargetX; s.m_pixelateTargetY; }) {
-            if (!isNearZero(s.m_pixelateTargetX) || !isNearZero(s.m_pixelateTargetY)) return true;
-        }
-        if constexpr (requires { s.m_lensCircleSize; }) {
-            if (!isNearZero(s.m_lensCircleSize - 1.f) && !isNearZero(s.m_lensCircleSize)) return true;
-        }
-        if constexpr (requires { s.m_glitchStrength; }) {
-            if (!isNearZero(s.m_glitchStrength)) return true;
-        }
-        if constexpr (requires { s.m_cGEnable; }) {
-            if (s.m_cGEnable) return true;
-        }
-        if constexpr (requires { s.m_cGStrength; }) {
-            if (!isNearZero(s.m_cGStrength)) return true;
-        }
-        if constexpr (requires { s.m_sepiaValue; }) {
-            if (!isNearZero(s.m_sepiaValue)) return true;
-        }
-        if constexpr (requires { s.m_shockWaveStrength; }) {
-            if (!isNearZero(s.m_shockWaveStrength)) return true;
-        }
-        if constexpr (requires { s.m_shockWaveTime; }) {
-            if (s.m_shockWaveTime > 0.f) return true;
-        }
-        if constexpr (requires { s.m_colorChangeCR; s.m_colorChangeCG; s.m_colorChangeCB; s.m_colorChangeBR; s.m_colorChangeBG; s.m_colorChangeBB; }) {
-            if (!isNearZero(s.m_colorChangeCR - 1.f) || !isNearZero(s.m_colorChangeCG - 1.f) || !isNearZero(s.m_colorChangeCB - 1.f) ||
-                !isNearZero(s.m_colorChangeBR) || !isNearZero(s.m_colorChangeBG) || !isNearZero(s.m_colorChangeBB)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     template <typename Obj>
@@ -259,18 +195,48 @@ namespace {
         }
     }
 
-    template <typename State>
-    float getCameraAngleDeg(State const& st) {
-        if constexpr (requires { st.m_cameraAngle; }) {
-            return static_cast<float>(st.m_cameraAngle);
-        } else {
-            return 0.f;
-        }
+    struct ObjectViewBounds {
+        float minX = 0.f;
+        float maxX = 0.f;
+        float minY = 0.f;
+        float maxY = 0.f;
+        float zoom = 1.f;
+        bool valid = false;
+    };
+
+    ObjectViewBounds computeObjectLayerViewBounds(PlayLayer* pl) {
+        ObjectViewBounds b;
+        if (!pl || !pl->m_objectLayer) return b;
+
+        auto winSize = CCDirector::get()->getWinSize();
+        if (winSize.width <= 0.f || winSize.height <= 0.f) return b;
+
+        auto* objLayer = pl->m_objectLayer;
+        b.zoom = std::max(0.1f, std::abs(objLayer->getScale()));
+
+        CCPoint p0 = objLayer->convertToNodeSpace({ 0.f, 0.f });
+        CCPoint p1 = objLayer->convertToNodeSpace({ winSize.width, 0.f });
+        CCPoint p2 = objLayer->convertToNodeSpace({ 0.f, winSize.height });
+        CCPoint p3 = objLayer->convertToNodeSpace({ winSize.width, winSize.height });
+
+        b.minX = std::min({ p0.x, p1.x, p2.x, p3.x });
+        b.maxX = std::max({ p0.x, p1.x, p2.x, p3.x });
+        b.minY = std::min({ p0.y, p1.y, p2.y, p3.y });
+        b.maxY = std::max({ p0.y, p1.y, p2.y, p3.y });
+
+        float pad = 160.f / b.zoom;
+        b.minX -= pad;
+        b.maxX += pad;
+        b.minY -= pad;
+        b.maxY += pad;
+        b.valid = true;
+        return b;
     }
 }
 
 class $modify(AVSOptimizedGLProgram, CCGLProgram) {
     bool initWithVertexShaderByteArray(const GLchar* vShaderByteArray, const GLchar* fShaderByteArray) {
+#if defined(GEODE_IS_ANDROID) || defined(GEODE_IS_IOS)
         if (!g_optimizeShaders.load() || !fShaderByteArray) {
             return CCGLProgram::initWithVertexShaderByteArray(vShaderByteArray, fShaderByteArray);
         }
@@ -278,38 +244,18 @@ class $modify(AVSOptimizedGLProgram, CCGLProgram) {
         std::string frag(fShaderByteArray);
         std::string optimized = optimizeGDShaderFragment(frag);
         return CCGLProgram::initWithVertexShaderByteArray(vShaderByteArray, optimized.c_str());
+#else
+        return CCGLProgram::initWithVertexShaderByteArray(vShaderByteArray, fShaderByteArray);
+#endif
     }
 };
 
 class $modify(AVSOptimizedShaderLayer, ShaderLayer) {
-    void performCalculations() {
-        ShaderLayer::performCalculations();
-        if (!g_optimizeShaders.load()) return;
-
-        if (!m_state.m_usesShaders) return;
-
-        bool anyVisibleEffect = hasAnyVisibleShaderEffect(m_state);
-        if (!anyVisibleEffect && this->getActionManager() && this->getActionManager()->numberOfRunningActionsInTarget(this) > 0) {
-            anyVisibleEffect = true;
-        }
-
-        if (!anyVisibleEffect) {
-            m_state.m_usesShaders = false;
-        }
-    }
-
     void visit() {
         bool measure = g_perfMonitor.load();
         double t0 = measure ? nowSeconds() : 0.0;
 
-        if (g_optimizeShaders.load() && this->isVisible() && !m_state.m_usesShaders) {
-            bool hadSpriteVis = m_sprite ? m_sprite->isVisible() : false;
-            if (m_sprite) m_sprite->setVisible(false);
-            CCNode::visit();
-            if (m_sprite) m_sprite->setVisible(hadSpriteVis);
-        } else {
-            ShaderLayer::visit();
-        }
+        ShaderLayer::visit();
 
         if (measure) {
             PerfStats::get().frameShadMs += (nowSeconds() - t0) * 1000.0;
@@ -321,14 +267,10 @@ class $modify(AVSOptimizedGameObject, GameObject) {
     struct Fields {
         bool m_hasCachedOpacity = false;
         GLubyte m_cachedOpacity = 255;
+        bool m_culledByAVS = false;
+        bool m_hidGlowByAVS = false;
+        bool m_prevGlowVisible = false;
     };
-
-    void updateOrientedBox() {
-        if (g_optimizeTriggers.load() && static_cast<int>(m_objectType) == 7) {
-            return;
-        }
-        GameObject::updateOrientedBox();
-    }
 
     void setOpacity(unsigned char opacity) {
         if (g_optimizeTriggers.load() && static_cast<int>(m_objectType) == 7) {
@@ -339,6 +281,13 @@ class $modify(AVSOptimizedGameObject, GameObject) {
         m_fields->m_cachedOpacity = opacity;
         m_fields->m_hasCachedOpacity = true;
         GameObject::setOpacity(opacity);
+    }
+
+    void resetObject() {
+        m_fields->m_hasCachedOpacity = false;
+        m_fields->m_culledByAVS = false;
+        m_fields->m_hidGlowByAVS = false;
+        GameObject::resetObject();
     }
 };
 
@@ -391,12 +340,6 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
                 }
             }
         }
-
-        if (g_optimizeShaders.load()) {
-            if (auto* shaderLayer = this->getChildByType<ShaderLayer>(0)) {
-                shaderLayer->performCalculations();
-            }
-        }
     }
 
     void markCheckpoint() {
@@ -421,55 +364,63 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
         bool forceLdm = g_forceLdm.load();
 
         if (optObj || stripGlow || forceLdm) {
-            auto winSize = CCDirector::get()->getWinSize();
-            float zoom = m_objectLayer ? std::max(0.1f, std::abs(m_objectLayer->getScale())) : 1.f;
-            float camX = m_gameState.m_cameraPosition.x;
-            float camY = m_gameState.m_cameraPosition.y;
-            float viewW = winSize.width / zoom;
-            float viewH = winSize.height / zoom;
-
-            float rotPad = std::abs(getCameraAngleDeg(m_gameState)) > 0.5f ? std::max(viewW, viewH) * 0.45f : 0.f;
-            float marginX = 110.f / zoom + rotPad;
-            float marginY = 110.f / zoom + rotPad;
-            float minX = camX - marginX;
-            float maxX = camX + viewW + marginX;
-            float minY = camY - marginY;
-            float maxY = camY + viewH + marginY;
-
+            auto view = computeObjectLayerViewBounds(this);
             int count = std::min<int>(m_activeObjectsCount, static_cast<int>(m_activeObjects.size()));
+
             for (int i = 0; i < count; ++i) {
                 auto* obj = m_activeObjects[i];
                 if (!obj) continue;
-
                 if (static_cast<int>(obj->m_objectType) != 7) continue;
 
+                auto* avsObj = static_cast<AVSOptimizedGameObject*>(obj);
+
                 if (forceLdm && isObjHighDetail(obj)) {
-                    if (obj->isVisible()) obj->setVisible(false);
+                    if (obj->isVisible()) {
+                        avsObj->m_fields->m_culledByAVS = true;
+                        obj->setVisible(false);
+                    }
                     setObjGlowVisible(obj, false);
                     continue;
                 }
 
                 if (optObj) {
                     bool zeroScale = std::abs(obj->getScaleX()) < 0.001f || std::abs(obj->getScaleY()) < 0.001f;
-                    if (obj->getOpacity() <= 2 || obj->m_isHide || zeroScale) {
-                        if (obj->isVisible()) obj->setVisible(false);
+                    bool invisibleState = obj->getOpacity() <= 2 || obj->m_isHide || zeroScale;
+
+                    bool offscreen = false;
+                    if (!invisibleState && view.valid) {
+                        auto const& csize = obj->getContentSize();
+                        float halfW = csize.width * std::abs(obj->getScaleX()) * 0.5f + 48.f;
+                        float halfH = csize.height * std::abs(obj->getScaleY()) * 0.5f + 48.f;
+                        float ox = obj->getPositionX();
+                        float oy = obj->getPositionY();
+                        offscreen = (ox + halfW < view.minX || ox - halfW > view.maxX || oy + halfH < view.minY || oy - halfH > view.maxY);
+                    }
+
+                    if (invisibleState || offscreen) {
+                        if (obj->isVisible()) {
+                            avsObj->m_fields->m_culledByAVS = true;
+                            obj->setVisible(false);
+                        }
+                        if (!avsObj->m_fields->m_hidGlowByAVS) {
+                            avsObj->m_fields->m_prevGlowVisible = getObjGlowVisible(obj);
+                            avsObj->m_fields->m_hidGlowByAVS = true;
+                        }
                         setObjGlowVisible(obj, false);
                         continue;
                     }
 
-                    auto const& csize = obj->getContentSize();
-                    float halfW = csize.width * std::abs(obj->getScaleX()) * 0.5f + 36.f;
-                    float halfH = csize.height * std::abs(obj->getScaleY()) * 0.5f + 36.f;
-                    float ox = obj->getPositionX();
-                    float oy = obj->getPositionY();
-                    if (ox + halfW < minX || ox - halfW > maxX || oy + halfH < minY || oy - halfH > maxY) {
-                        if (obj->isVisible()) obj->setVisible(false);
-                        setObjGlowVisible(obj, false);
-                        continue;
+                    if (avsObj->m_fields->m_culledByAVS) {
+                        avsObj->m_fields->m_culledByAVS = false;
+                        if (!obj->m_isDisabled) {
+                            obj->setVisible(true);
+                        }
                     }
-
-                    if (!obj->isVisible() && !obj->m_isDisabled) {
-                        obj->setVisible(true);
+                    if (avsObj->m_fields->m_hidGlowByAVS) {
+                        avsObj->m_fields->m_hidGlowByAVS = false;
+                        if (!stripGlow) {
+                            setObjGlowVisible(obj, avsObj->m_fields->m_prevGlowVisible);
+                        }
                     }
                 }
 
@@ -540,15 +491,13 @@ class $modify(AVSOptimizedParticles, CCParticleSystemQuad) {
 
                 if (auto* parent = this->getParent()) {
                     if (parent == pl->m_objectLayer) {
-                        auto winSize = CCDirector::get()->getWinSize();
-                        float zoom = std::max(0.1f, std::abs(pl->m_objectLayer->getScale()));
-                        float camX = pl->m_gameState.m_cameraPosition.x;
-                        float camY = pl->m_gameState.m_cameraPosition.y;
-                        float px = this->getPositionX();
-                        float py = this->getPositionY();
-                        if (px < camX - 200.f / zoom || px > camX + (winSize.width + 200.f) / zoom ||
-                            py < camY - 200.f / zoom || py > camY + (winSize.height + 200.f) / zoom) {
-                            if (this->getParticleCount() == 0) {
+                        auto view = computeObjectLayerViewBounds(pl);
+                        if (view.valid && this->getParticleCount() == 0) {
+                            float px = this->getPositionX();
+                            float py = this->getPositionY();
+                            float extra = 100.f / view.zoom;
+                            if (px < view.minX - extra || px > view.maxX + extra ||
+                                py < view.minY - extra || py > view.maxY + extra) {
                                 if (measure) PerfStats::get().framePartMs += (nowSeconds() - t0) * 1000.0;
                                 return;
                             }
