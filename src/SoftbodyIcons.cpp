@@ -183,7 +183,9 @@ namespace {
 
             float posX = player->getPositionX();
             float posY = player->getPositionY();
-            float rotDeg = player->m_mainLayer->getRotation();
+            float playerRotDeg = player->getRotation();
+            float mainRotDeg = player->m_mainLayer->getRotation();
+            float rotDeg = playerRotDeg + mainRotDeg;
             bool onGround = player->m_isOnGround;
             bool upsideDown = player->m_isUpsideDown;
             bool sideways = player->m_isSideways;
@@ -267,9 +269,28 @@ namespace {
             float targetInertiaY = std::clamp((-accelY * 0.00017f * momentumSetting - velY * 0.00026f * velStretchSetting) * softScale, -0.75f, 0.75f);
             float targetAngWhip = std::clamp((-angAccel * 0.00005f - angVel * 0.00024f) * softScale * momentumSetting, -0.60f, 0.60f);
 
-            float angleRad = CC_DEGREES_TO_RADIANS(rotDeg);
-            float cosA = std::cos(angleRad);
-            float sinA = std::sin(angleRad);
+            float pRad = CC_DEGREES_TO_RADIANS(playerRotDeg);
+            float mRad = CC_DEGREES_TO_RADIANS(mainRotDeg);
+            float pSx = player->getScaleX() < 0.f ? -1.f : 1.f;
+            float pSy = player->getScaleY() < 0.f ? -1.f : 1.f;
+
+            float n00 = std::cos(mRad);
+            float n01 = std::sin(mRad);
+            float n10 = -n01;
+            float n11 = n00;
+
+            float cp = std::cos(pRad);
+            float sp = std::sin(pRad);
+            float p00 = pSx * cp;
+            float p01 = pSy * sp;
+            float p10 = -pSx * sp;
+            float p11 = pSy * cp;
+
+            float m00 = p00 * n00 + p01 * n10;
+            float m01 = p00 * n01 + p01 * n11;
+            float m10 = p10 * n00 + p11 * n10;
+            float m11 = p10 * n01 + p11 * n11;
+            float det = m00 * m11 - m01 * m10;
 
             int substeps = (intensity > 2.5f || elasticity > 2.0f) ? 6 : 4;
             float subDt = stepDt / static_cast<float>(substeps);
@@ -313,8 +334,8 @@ namespace {
                         float rx = xNorm * kHalfSizePt;
                         float ry = yNorm * kHalfSizePt;
 
-                        float wx = rx * cosA + ry * sinA;
-                        float wy = -rx * sinA + ry * cosA;
+                        float wx = m00 * rx + m01 * ry;
+                        float wy = m10 * rx + m11 * ry;
 
                         float wxNorm = wx / kHalfSizePt;
                         float wyNorm = wy / kHalfSizePt;
@@ -332,12 +353,12 @@ namespace {
                         float dwx = defWx - wx;
                         float dwy = defWy - wy;
 
-                        float localDx = dwx * cosA - dwy * sinA;
-                        float localDy = dwx * sinA + dwy * cosA;
+                        float localDx = m00 * dwx + m10 * dwy;
+                        float localDy = m01 * dwx + m11 * dwy;
 
                         float r2 = xNorm * xNorm + yNorm * yNorm;
-                        localDx += -yNorm * m_angWhip * (5.5f + 4.5f * r2);
-                        localDy += xNorm * m_angWhip * (5.5f + 4.5f * r2);
+                        localDx += -yNorm * m_angWhip * det * (5.5f + 4.5f * r2);
+                        localDy += xNorm * m_angWhip * det * (5.5f + 4.5f * r2);
 
                         float tx = std::clamp(localDx, -kMaxOffsetPt, kMaxOffsetPt);
                         float ty = std::clamp(localDy, -kMaxOffsetPt, kMaxOffsetPt);
@@ -534,6 +555,7 @@ namespace {
             glVertexAttribPointer(kCCVertexAttrib_TexCoords, 2, GL_FLOAT, GL_FALSE, sizeof(SoftVertex), &verts[0].tex);
 
             glDrawElements(GL_TRIANGLES, kIndexCount, GL_UNSIGNED_SHORT, kIndices.data());
+            ccGLBlendFunc(CC_BLEND_SRC, CC_BLEND_DST);
             CC_INCREMENT_GL_DRAWS(1);
         }
     };
