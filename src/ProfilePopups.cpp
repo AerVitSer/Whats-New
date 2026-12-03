@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace geode::prelude;
@@ -64,11 +65,17 @@ namespace {
         return geode::utils::numFromString<int>(s.substr(prefixLen)).unwrapOr(0);
     }
 
+    bool isMainLevel(GJGameLevel* lvl) {
+        if (!lvl) return false;
+        int id = lvl->m_levelID.value();
+        return static_cast<int>(lvl->m_levelType) == 1 || (id > 0 && (id <= 22 || (id >= 5001 && id <= 5004)));
+    }
+
     int effectiveStars(GJGameLevel* lvl) {
         if (!lvl) return 0;
         int stars = lvl->m_stars.value();
         if (stars > 0) return stars;
-        if (lvl->m_levelType == GJLevelType::Local) {
+        if (isMainLevel(lvl)) {
             switch (static_cast<int>(lvl->m_difficulty)) {
                 case 1: return 2;
                 case 2: return 3;
@@ -92,7 +99,7 @@ namespace {
 
     DiffFilter classifyDemonDiff(GJGameLevel* lvl) {
         if (!lvl) return DiffFilter::DemonHard;
-        if (lvl->m_levelType == GJLevelType::Local) {
+        if (isMainLevel(lvl)) {
             int id = lvl->m_levelID.value();
             if (id == 14 || id == 18 || id == 20) return DiffFilter::DemonEasy;
         }
@@ -204,7 +211,7 @@ namespace {
         for (int id = 1; id <= 22; ++id) {
             if (gsm->hasCompletedMainLevel(id)) {
                 if (auto* lvl = LevelTools::getLevel(id, true)) {
-                    lvl->m_levelType = GJLevelType::Local;
+                    lvl->m_levelType = static_cast<GJLevelType>(1);
                     addLevel(lvl);
                 }
             }
@@ -212,7 +219,7 @@ namespace {
         for (int id = 5001; id <= 5004; ++id) {
             if (gsm->hasCompletedMainLevel(id)) {
                 if (auto* lvl = LevelTools::getLevel(id, true)) {
-                    lvl->m_levelType = GJLevelType::Local;
+                    lvl->m_levelType = static_cast<GJLevelType>(1);
                     lvl->m_levelLength = 5;
                     addLevel(lvl);
                 }
@@ -220,7 +227,7 @@ namespace {
         }
 
         if (glm->m_onlineLevels) {
-            for (auto const& [key, lvl] : CCDictionaryExt<gd::string, GJGameLevel*>(glm->m_onlineLevels)) {
+            for (auto const& [key, lvl] : CCDictionaryExt<std::string_view, GJGameLevel*>(glm->m_onlineLevels)) {
                 if (!lvl) continue;
                 if (gsm->hasCompletedLevel(lvl) || (lvl->m_normalPercent.value() == 100 && effectiveStars(lvl) > 0)) {
                     addLevel(lvl);
@@ -229,7 +236,7 @@ namespace {
         }
 
         if (glm->m_dailyLevels) {
-            for (auto const& [key, lvl] : CCDictionaryExt<gd::string, GJGameLevel*>(glm->m_dailyLevels)) {
+            for (auto const& [key, lvl] : CCDictionaryExt<std::string_view, GJGameLevel*>(glm->m_dailyLevels)) {
                 if (!lvl) continue;
                 if (gsm->hasCompletedLevel(lvl) || (lvl->m_normalPercent.value() == 100 && effectiveStars(lvl) > 0)) {
                     addLevel(lvl);
@@ -243,8 +250,8 @@ namespace {
 
         std::set<int> missingSet;
         if (gsm->m_completedLevels) {
-            for (auto const& [rawKey, val] : CCDictionaryExt<gd::string, CCObject*>(gsm->m_completedLevels)) {
-                std::string k = rawKey;
+            for (auto const& [rawKey, val] : CCDictionaryExt<std::string_view, CCObject*>(gsm->m_completedLevels)) {
+                std::string k(rawKey);
                 int id = 0;
                 if (k.starts_with("star_")) id = parseSuffixInt(k, 5);
                 else if (k.starts_with("gstar_")) id = parseSuffixInt(k, 6);
@@ -608,7 +615,7 @@ namespace {
 
             GJGameLevel* target = lvl;
             int id = lvl->m_levelID.value();
-            if (lvl->m_levelType == GJLevelType::Local || id <= 22 || (id >= 5001 && id <= 5004)) {
+            if (isMainLevel(lvl)) {
                 if (auto* fullMain = LevelTools::getLevel(id, false)) {
                     target = fullMain;
                 }
