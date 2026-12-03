@@ -215,6 +215,12 @@
 			"description": "Bypasses idle ShaderLayer FBO passes and lowers mobile GLSL shader precision overhead without downscaling or disabling shaders.",
 			"default": true
 		},
+		"shader-downscale": {
+			"type": "bool",
+			"name": "75% Shader Resolution (Smoothed)",
+			"description": "Renders post-process shaders at 75% resolution with bilinear smoothing to reduce mobile GPU load without blocky edges.",
+			"default": true
+		},
 		"optimize-objects": {
 			"type": "bool",
 			"name": "Optimize Objects & Particles",
