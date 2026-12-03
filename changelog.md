@@ -47,3 +47,10 @@ Initial release as "What's New?"
 * Quadrupled **Softbody** slider ranges and added **Gravity Sag**, **Velocity Stretch**, **Momentum Wobble**, and **Damping** sliders + Robot/Spider support
 * Added **Optimize Decoration Triggers**, HUD label quad caching, checkpoint SFX pre-warming, and live **Performance Monitor HUD**
 * Genuinely the biggest pain in the ass with this mod so far
+
+## v0.1.35
+* Fixed **Softbody Icons** physics staying locked to the cube's local bottom when rotated 90°, 180°, or 270° (now accounts for full `PlayerObject` + `m_mainLayer` rotation/flip transforms and restores GL blend state)
+* Fixed **Optimize Objects & Particles** (`updateVisibility`) re-showing trigger-hidden decorations and using un-transformed camera bounds, resolving random full-screen white/black flashes on Windows and misplaced objects around Dash 70% on Android
+* Fixed **Optimize Shaders** and **Optimize Decoration Triggers** by removing unsafe `ShaderLayer` FBO bypasses, restricting GLSL precision rewrites to mobile GLES shaders, preserving `updateOrientedBox()` for Area/Transform triggers, and resetting cached object states on `resetObject()`
+
+
