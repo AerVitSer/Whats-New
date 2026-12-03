@@ -3,19 +3,24 @@
 #include <Geode/modify/ShaderLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/CCParticleSystem.hpp>
 #include <Geode/modify/CCParticleSystemQuad.hpp>
 #include <Geode/modify/CCLabelBMFont.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 using namespace geode::prelude;
 
 namespace {
     std::atomic<bool> g_optimizeShaders{ true };
+    std::atomic<bool> g_shaderDownscale{ true };
     std::atomic<bool> g_optimizeObjects{ true };
     std::atomic<bool> g_optimizeTriggers{ true };
     std::atomic<bool> g_reduceGlow{ false };
@@ -177,6 +182,15 @@ namespace {
     }
 
     template <typename Obj>
+    bool isObjGroupParent(Obj* obj) {
+        if constexpr (requires { obj->m_isGroupParent; }) {
+            return obj->m_isGroupParent;
+        } else {
+            return false;
+        }
+    }
+
+    template <typename Obj>
     void disableObjGlow(Obj* obj) {
         if constexpr (requires { obj->m_hasNoGlow; }) {
             obj->m_hasNoGlow = true;
@@ -185,6 +199,33 @@ namespace {
             if (obj->m_glowSprite) {
                 obj->m_glowSprite->setVisible(false);
             }
+        }
+    }
+
+    template <typename Inst>
+    bool hasEmptyAnimMap(Inst const& inst) {
+        if constexpr (requires { inst.m_enterEffectAnimMap; }) {
+            return inst.m_enterEffectAnimMap.empty();
+        } else {
+            return false;
+        }
+    }
+
+    template <typename Inst>
+    int getInstTargetID(Inst const& inst) {
+        if constexpr (requires { inst.m_targetID; }) {
+            return inst.m_targetID;
+        } else {
+            return 0;
+        }
+    }
+
+    template <typename Inst>
+    int getInstTargetGroupIndex(Inst const& inst) {
+        if constexpr (requires { inst.m_targetGroupIndex; }) {
+            return inst.m_targetGroupIndex;
+        } else {
+            return 0;
         }
     }
 }
@@ -206,6 +247,59 @@ class $modify(AVSOptimizedGLProgram, CCGLProgram) {
 };
 
 class $modify(AVSOptimizedShaderLayer, ShaderLayer) {
+    void setupShader(bool p0) {
+        ShaderLayer::setupShader(p0);
+
+        if (!g_shaderDownscale.load() || !m_renderTexture || !m_sprite) return;
+
+        constexpr float kScale = 0.75f;
+        int origW = static_cast<int>(m_targetTextureSize.width);
+        int origH = static_cast<int>(m_targetTextureSize.height);
+        if (origW < 128 || origH < 128) return;
+
+        int newW = std::max(64, static_cast<int>(std::lround(m_targetTextureSize.width * kScale)));
+        int newH = std::max(64, static_cast<int>(std::lround(m_targetTextureSize.height * kScale)));
+
+        auto* director = CCDirector::sharedDirector();
+        float prevScale = director->getContentScaleFactor();
+        CCSize origContentSize = m_sprite->getContentSize();
+        float origSprScaleX = m_sprite->getScaleX();
+        float origSprScaleY = m_sprite->getScaleY();
+
+        director->setContentScaleFactor(1.0f);
+        auto* newRT = CCRenderTexture::create(newW, newH, kCCTexture2DPixelFormat_RGBA8888);
+        director->setContentScaleFactor(prevScale);
+
+        if (!newRT || !newRT->getSprite() || !newRT->getSprite()->getTexture()) return;
+
+        newRT->retain();
+        m_renderTexture->release();
+        m_renderTexture = newRT;
+
+        m_screenSize.width = static_cast<float>(newW);
+        m_screenSize.height = static_cast<float>(newH);
+        m_targetTextureSize = m_screenSize;
+        m_scaleFactor *= kScale;
+
+        auto* tex = m_renderTexture->getSprite()->getTexture();
+        tex->setAntiAliasTexParameters();
+        m_antiAlias = true;
+        m_configuredAntiAlias = true;
+
+        m_sprite->setTexture(tex);
+        m_textureContentSize = tex->getContentSize();
+
+        director->setContentScaleFactor(m_scaleFactor);
+        m_sprite->setTextureRect({ -1.f, -1.f, m_screenSize.width + 2.f, m_screenSize.height + 2.f });
+        director->setContentScaleFactor(prevScale);
+
+        CCSize newContentSize = m_sprite->getContentSize();
+        if (newContentSize.width > 1.f && std::abs(newContentSize.width - origContentSize.width) > 1.f) {
+            m_sprite->setScaleX(origSprScaleX * (origContentSize.width / newContentSize.width));
+            m_sprite->setScaleY(origSprScaleY * (origContentSize.height / newContentSize.height));
+        }
+    }
+
     void visit() {
         bool measure = g_perfMonitor.load();
         double t0 = measure ? nowSeconds() : 0.0;
@@ -218,12 +312,157 @@ class $modify(AVSOptimizedShaderLayer, ShaderLayer) {
     }
 };
 
+class $modify(AVSOptimizedSectionObject, GameObject) {
+    struct Fields {
+        bool m_pendingSectionUpdate = false;
+    };
+
+    void resetObject() {
+        m_fields->m_pendingSectionUpdate = false;
+        GameObject::resetObject();
+    }
+};
+
 class $modify(AVSOptimizedBGL, GJBaseGameLayer) {
-    void processMoveActionsStep(float dt, bool p1) {
+    struct Fields {
+        bool m_inNonFinalSubstep = false;
+        bool m_timingTrig = false;
+        std::unordered_map<int, bool> m_pureDecoGroupCache;
+        std::vector<GameObject*> m_deferredSectionObjects;
+    };
+
+    bool isGroupPureDeco(int groupID) {
+        if (groupID <= 0) return false;
+        auto it = m_fields->m_pureDecoGroupCache.find(groupID);
+        if (it != m_fields->m_pureDecoGroupCache.end()) {
+            return it->second;
+        }
+
+        auto* arr = this->getGroup(groupID);
+        bool pure = false;
+        if (arr && arr->count() > 0) {
+            pure = true;
+            for (auto* obj : CCArrayExt<GameObject*>(arr)) {
+                if (!obj || static_cast<int>(obj->m_objectType) != 7 || isObjGroupParent(obj)) {
+                    pure = false;
+                    break;
+                }
+            }
+        }
+
+        m_fields->m_pureDecoGroupCache[groupID] = pure;
+        return pure;
+    }
+
+    void flushDeferredSections() {
+        if (m_fields->m_deferredSectionObjects.empty()) return;
+
+        bool prev = m_fields->m_inNonFinalSubstep;
+        m_fields->m_inNonFinalSubstep = false;
+        for (auto* obj : m_fields->m_deferredSectionObjects) {
+            if (!obj) continue;
+            auto* avsObj = static_cast<AVSOptimizedSectionObject*>(obj);
+            if (avsObj->m_fields->m_pendingSectionUpdate) {
+                avsObj->m_fields->m_pendingSectionUpdate = false;
+                GJBaseGameLayer::updateObjectSection(obj);
+            }
+        }
+        m_fields->m_deferredSectionObjects.clear();
+        m_fields->m_inNonFinalSubstep = prev;
+    }
+
+    void resetLevelVariables() {
+        m_fields->m_deferredSectionObjects.clear();
+        m_fields->m_pureDecoGroupCache.clear();
+        m_fields->m_inNonFinalSubstep = false;
+        GJBaseGameLayer::resetLevelVariables();
+    }
+
+    void updateObjectSection(GameObject* obj) {
+        if (g_optimizeTriggers.load() && m_fields->m_inNonFinalSubstep && PlayLayer::get()) {
+            if (obj && static_cast<int>(obj->m_objectType) == 7) {
+                auto* avsObj = static_cast<AVSOptimizedSectionObject*>(obj);
+                if (!avsObj->m_fields->m_pendingSectionUpdate) {
+                    avsObj->m_fields->m_pendingSectionUpdate = true;
+                    m_fields->m_deferredSectionObjects.push_back(obj);
+                }
+                return;
+            }
+        }
+
+        if (obj) {
+            static_cast<AVSOptimizedSectionObject*>(obj)->m_fields->m_pendingSectionUpdate = false;
+        }
+        GJBaseGameLayer::updateObjectSection(obj);
+    }
+
+    void processAreaActions(float dt, bool isLastStep) {
+        bool measure = g_perfMonitor.load() && !m_fields->m_timingTrig;
+        double t0 = measure ? nowSeconds() : 0.0;
+
+        bool optTrig = g_optimizeTriggers.load() && !isLastStep && PlayLayer::get() != nullptr;
+        std::vector<bool*> pausedPtrs;
+
+        if (optTrig) {
+            auto collectPureDeco = [&](auto& vec) {
+                for (auto& inst : vec) {
+                    if (inst.m_paused) continue;
+                    if (!hasEmptyAnimMap(inst)) continue;
+                    if (getInstTargetGroupIndex(inst) > 0) continue;
+                    int gid = getInstTargetID(inst);
+                    if (isGroupPureDeco(gid)) {
+                        inst.m_paused = true;
+                        pausedPtrs.push_back(&inst.m_paused);
+                    }
+                }
+            };
+
+            if constexpr (requires { m_gameState.m_moveEffectInstances; }) {
+                collectPureDeco(m_gameState.m_moveEffectInstances);
+            }
+            if constexpr (requires { m_gameState.m_rotateEffectInstances; }) {
+                collectPureDeco(m_gameState.m_rotateEffectInstances);
+            }
+            if constexpr (requires { m_gameState.m_scaleEffectInstances; }) {
+                collectPureDeco(m_gameState.m_scaleEffectInstances);
+            }
+        }
+
+        bool prevSubstep = m_fields->m_inNonFinalSubstep;
+        m_fields->m_inNonFinalSubstep = !isLastStep;
+        GJBaseGameLayer::processAreaActions(dt, isLastStep);
+        m_fields->m_inNonFinalSubstep = prevSubstep;
+
+        for (bool* ptr : pausedPtrs) {
+            *ptr = false;
+        }
+
+        if (isLastStep) {
+            flushDeferredSections();
+        }
+
+        if (measure) {
+            PerfStats::get().frameTrigMs += (nowSeconds() - t0) * 1000.0;
+        }
+    }
+
+    void processMoveActionsStep(float dt, bool isLastStep) {
         bool measure = g_perfMonitor.load();
         double t0 = measure ? nowSeconds() : 0.0;
 
-        GJBaseGameLayer::processMoveActionsStep(dt, p1);
+        bool prevTiming = m_fields->m_timingTrig;
+        bool prevSubstep = m_fields->m_inNonFinalSubstep;
+        m_fields->m_timingTrig = true;
+        m_fields->m_inNonFinalSubstep = !isLastStep;
+
+        GJBaseGameLayer::processMoveActionsStep(dt, isLastStep);
+
+        m_fields->m_inNonFinalSubstep = prevSubstep;
+        m_fields->m_timingTrig = prevTiming;
+
+        if (isLastStep) {
+            flushDeferredSections();
+        }
 
         if (measure) {
             PerfStats::get().frameTrigMs += (nowSeconds() - t0) * 1000.0;
@@ -376,6 +615,7 @@ class $modify(AVSOptimizedParticleQuad, CCParticleSystemQuad) {
 $on_mod(Loaded) {
     auto* mod = Mod::get();
     g_optimizeShaders.store(mod->getSettingValue<bool>("optimize-shaders"));
+    g_shaderDownscale.store(mod->getSettingValue<bool>("shader-downscale"));
     g_optimizeObjects.store(mod->getSettingValue<bool>("optimize-objects"));
     g_optimizeTriggers.store(mod->getSettingValue<bool>("optimize-triggers"));
     g_reduceGlow.store(mod->getSettingValue<bool>("reduce-object-glow"));
@@ -384,6 +624,9 @@ $on_mod(Loaded) {
 
     geode::listenForSettingChanges<bool>("optimize-shaders", [](bool val) {
         g_optimizeShaders.store(val);
+    });
+    geode::listenForSettingChanges<bool>("shader-downscale", [](bool val) {
+        g_shaderDownscale.store(val);
     });
     geode::listenForSettingChanges<bool>("optimize-objects", [](bool val) {
         g_optimizeObjects.store(val);
