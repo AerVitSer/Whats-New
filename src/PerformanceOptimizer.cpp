@@ -229,27 +229,12 @@ class $modify(AVSOptimizedBGL, GJBaseGameLayer) {
             PerfStats::get().frameTrigMs += (nowSeconds() - t0) * 1000.0;
         }
     }
-
-    void visit() {
-        GJBaseGameLayer::visit();
-
-        auto* pl = PlayLayer::get();
-        if (!pl || this != pl) return;
-
-        auto* hud = typeinfo_cast<PerfMonitorHUD*>(pl->getChildByID("avs-perf-monitor-hud"_spr));
-        if (g_perfMonitor.load() || (hud && hud->isVisible())) {
-            double now = nowSeconds();
-            PerfStats::get().resetFrameAccumulators(now);
-            if (hud) {
-                hud->tickAndRefresh(now);
-            }
-        }
-    }
 };
 
 class $modify(AVSOptimizedPlayLayer, PlayLayer) {
     struct Fields {
         FMOD::Sound* m_prewarmedCheckpoint = nullptr;
+        Ref<PerfMonitorHUD> m_perfHud;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -261,6 +246,7 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
         hud->setPosition({ 6.f, winSize.height - 6.f });
         hud->setVisible(g_perfMonitor.load());
         this->addChild(hud, 250);
+        m_fields->m_perfHud = hud;
 
         return true;
     }
@@ -305,6 +291,18 @@ class $modify(AVSOptimizedPlayLayer, PlayLayer) {
 
         if (measure) {
             PerfStats::get().frameVisMs += (nowSeconds() - t0) * 1000.0;
+        }
+    }
+
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+
+        if (g_perfMonitor.load() || (m_fields->m_perfHud && m_fields->m_perfHud->isVisible())) {
+            double now = nowSeconds();
+            PerfStats::get().resetFrameAccumulators(now);
+            if (m_fields->m_perfHud) {
+                m_fields->m_perfHud->tickAndRefresh(now);
+            }
         }
     }
 
