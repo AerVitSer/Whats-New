@@ -31,7 +31,19 @@
 			"resources/info.png",
 			"resources/profile.png",
 			"resources/play.png",
-			"resources/pause.png"
+			"resources/pause.png",
+			"resources/bg.png",
+			"resources/zoom-in.png",
+			"resources/zoom-out.png",
+			"resources/refresh.png",
+			"resources/arrow.png",
+			"resources/color.png",
+			"resources/undo.png",
+			"resources/plus.png",
+			"resources/new.png",
+			"resources/redo.png",
+			"resources/in-use.png",
+			"resources/use.png"
 		],
 		"files": [
 			"resources/remi-squeak.ogg"
