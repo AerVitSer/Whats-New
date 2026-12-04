@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <string>
@@ -18,21 +19,16 @@ using namespace geode::prelude;
 using namespace avsqol;
 
 namespace {
+    bool uiPathExists(asp::fs::Path const& p) {
+        std::error_code ec;
+        return std::filesystem::exists(std::filesystem::path(p.string()), ec);
+    }
+
     std::string toLowerCopy(std::string s) {
         std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
             return static_cast<char>(std::tolower(c));
         });
         return s;
-    }
-
-    CCNode* createCustomOrFallbackFrame(char const* customSprite, char const* fallbackFrame, float maxDim) {
-        CCSprite* spr = CCSprite::create(customSprite);
-        if (!spr) {
-            spr = CCSprite::createWithSpriteFrameName(fallbackFrame);
-        }
-        if (!spr) return nullptr;
-        geode::cocos::limitNodeSize(spr, { maxDim, maxDim }, 1.f, 0.05f);
-        return spr;
     }
 
     CCNode* createGarageWorkshopIcon() {
@@ -58,7 +54,7 @@ namespace {
         return bs;
     }
 
-    LazySprite* createThumbNode(std::filesystem::path const& thumbPath, std::filesystem::path const& fallbackFullPath, CCSize boxSize) {
+    LazySprite* createThumbNode(asp::fs::Path const& thumbPath, asp::fs::Path const& fallbackFullPath, CCSize boxSize) {
         auto* spr = LazySprite::create(boxSize, false);
         spr->setAnchorPoint({ 0.5f, 0.5f });
         spr->setLoadCallback([weakSpr = WeakRef(spr), boxSize](Result<> res) {
@@ -69,9 +65,9 @@ namespace {
             }
             geode::cocos::limitNodeSize(locked.data(), boxSize, 1.f, 0.05f);
         });
-        if (std::filesystem::exists(thumbPath)) {
+        if (uiPathExists(thumbPath)) {
             spr->loadFromFile(thumbPath);
-        } else if (std::filesystem::exists(fallbackFullPath)) {
+        } else if (uiPathExists(fallbackFullPath)) {
             spr->loadFromFile(fallbackFullPath);
         } else {
             spr->initWithSpriteFrameName("GJ_unknownBtn_001.png");
@@ -457,7 +453,7 @@ namespace {
                 frameW = 300.f;
                 frameH = frameW / aspect;
             }
-            m_frameSize = { frameW, frameH };
+            m_frameSize = CCSize{ frameW, frameH };
 
             auto size = m_mainLayer->getContentSize();
             float frameX = (size.width - frameW) * 0.5f - 28.f;
@@ -493,7 +489,7 @@ namespace {
             m_baseFitScale = std::max(frameW / std::max(1.f, texSize.width), frameH / std::max(1.f, texSize.height));
             m_zoom = 1.f;
             m_rotationDeg = 0.f;
-            m_panOffset = { 0.f, 0.f };
+            m_panOffset = CCPoint{ 0.f, 0.f };
 
             srcSpr->setAnchorPoint({ 0.5f, 0.5f });
             clipper->addChild(srcSpr, 2);
@@ -613,7 +609,7 @@ namespace {
         void onResetView(CCObject*) {
             m_zoom = 1.f;
             m_rotationDeg = 0.f;
-            m_panOffset = { 0.f, 0.f };
+            m_panOffset = CCPoint{ 0.f, 0.f };
             applyTransformToPreview();
         }
 
@@ -1622,7 +1618,7 @@ namespace {
 
             async::spawn(
                 file::pick(file::PickMode::OpenFile, opts),
-                [self = WeakRef(this)](Result<std::optional<std::filesystem::path>> res) {
+                [self = WeakRef(this)](Result<std::optional<asp::fs::Path>> res) {
                     auto locked = self.lock();
                     if (!locked) return;
                     if (!res) {
