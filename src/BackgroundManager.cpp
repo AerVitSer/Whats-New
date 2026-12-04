@@ -64,6 +64,7 @@ namespace {
         if (sz.width <= 1.f || sz.height <= 1.f) return;
         float sx = targetSize.width / sz.width;
         float sy = targetSize.height / sz.height;
+        spr->setAnchorPoint({ 0.5f, 0.5f });
         spr->setScale(std::max(sx, sy));
         spr->setPosition(targetSize * 0.5f);
     }
@@ -148,8 +149,26 @@ namespace {
         if (!rt) return false;
 
         rt->beginWithClear(0.f, 0.f, 0.f, 1.f);
+        glViewport(0, 0, outW, outH);
+        kmGLMatrixMode(KM_GL_PROJECTION);
+        kmGLLoadIdentity();
+        kmMat4 orthoMatrix;
+        kmMat4OrthographicProjection(
+            &orthoMatrix,
+            0.f,
+            static_cast<float>(outW),
+            0.f,
+            static_cast<float>(outH),
+            -1024.f,
+            1024.f
+        );
+        kmGLMultMatrix(&orthoMatrix);
+        kmGLMatrixMode(KM_GL_MODELVIEW);
+        kmGLLoadIdentity();
         tempSpr->visit();
         rt->end();
+
+        director->setProjection(director->getProjection());
 
         auto* img = rt->newCCImage(true);
         if (!img) return false;
@@ -169,6 +188,10 @@ namespace {
             layer->m_groundLayer->setVisible(visible);
         }
 
+        if (layer->m_backgroundSprite) {
+            layer->m_backgroundSprite->setVisible(visible);
+        }
+
         if (layer->m_playerObject) {
             layer->m_playerObject->setVisible(visible);
         }
@@ -179,9 +202,18 @@ namespace {
             wave->setVisible(visible);
         }
 
+        auto winSize = CCDirector::get()->getWinSize();
         for (auto* child : CCArrayExt<CCNode*>(layer->getChildren())) {
+            if (child->getID() == kCustomBgNodeId) continue;
             if (typeinfo_cast<CCParticleSystemQuad*>(child) || typeinfo_cast<PlayerObject*>(child)) {
                 child->setVisible(visible);
+            } else if (auto* spr = typeinfo_cast<CCSprite*>(child)) {
+                if (!typeinfo_cast<CCScale9Sprite*>(spr)) {
+                    auto scaled = spr->getScaledContentSize();
+                    if (scaled.width >= winSize.width * 0.5f && scaled.height >= winSize.height * 0.5f) {
+                        spr->setVisible(visible);
+                    }
+                }
             }
         }
     }
@@ -865,19 +897,24 @@ void BackgroundManager::applyToLayer(CCNode* layer, std::string const& spotKey) 
         return;
     }
 
-    if (!origBg) return;
+    auto targetSize = layer->getContentSize();
+    if (targetSize.width <= 1.f || targetSize.height <= 1.f) {
+        targetSize = CCDirector::get()->getWinSize();
+    }
 
-    auto winSize = CCDirector::get()->getWinSize();
-    int z = origBg->getZOrder();
-    origBg->setVisible(false);
+    int z = -10;
+    if (origBg) {
+        z = origBg->getZOrder();
+        origBg->setVisible(false);
+    }
 
-    auto* lazy = LazySprite::create(winSize, false);
+    auto* lazy = LazySprite::create(targetSize, false);
     lazy->setID(kCustomBgNodeId);
     lazy->setAnchorPoint({ 0.5f, 0.5f });
-    lazy->setPosition(winSize * 0.5f);
+    lazy->setPosition(targetSize * 0.5f);
     lazy->setColor(resolved.tint);
     ccColor3B tint = resolved.tint;
-    lazy->setLoadCallback([weakLazy = WeakRef(lazy), winSize, tint](Result<> res) {
+    lazy->setLoadCallback([weakLazy = WeakRef(lazy), targetSize, tint](Result<> res) {
         auto spr = weakLazy.lock();
         if (!spr) return;
         if (!res) {
@@ -885,7 +922,7 @@ void BackgroundManager::applyToLayer(CCNode* layer, std::string const& spotKey) 
             return;
         }
         spr->setColor(tint);
-        fitSpriteToCoverSize(spr.data(), winSize);
+        fitSpriteToCoverSize(spr.data(), targetSize);
     });
     layer->addChild(lazy, z);
     lazy->loadFromFile(resolved.imagePath);
@@ -912,17 +949,21 @@ void BackgroundManager::applyToMainMenuGameLayer(MenuGameLayer* layer) {
     setMainMenuExtrasVisible(layer, false);
     layer->setTouchEnabled(false);
 
-    auto winSize = CCDirector::get()->getWinSize();
+    auto targetSize = layer->getContentSize();
+    if (targetSize.width <= 1.f || targetSize.height <= 1.f) {
+        targetSize = CCDirector::get()->getWinSize();
+    }
+
     int z = origBg ? origBg->getZOrder() : -10;
     if (origBg) origBg->setVisible(false);
 
-    auto* lazy = LazySprite::create(winSize, false);
+    auto* lazy = LazySprite::create(targetSize, false);
     lazy->setID(kCustomBgNodeId);
     lazy->setAnchorPoint({ 0.5f, 0.5f });
-    lazy->setPosition(winSize * 0.5f);
+    lazy->setPosition(targetSize * 0.5f);
     lazy->setColor(resolved.tint);
     ccColor3B tint = resolved.tint;
-    lazy->setLoadCallback([weakLazy = WeakRef(lazy), winSize, tint](Result<> res) {
+    lazy->setLoadCallback([weakLazy = WeakRef(lazy), targetSize, tint](Result<> res) {
         auto spr = weakLazy.lock();
         if (!spr) return;
         if (!res) {
@@ -930,7 +971,7 @@ void BackgroundManager::applyToMainMenuGameLayer(MenuGameLayer* layer) {
             return;
         }
         spr->setColor(tint);
-        fitSpriteToCoverSize(spr.data(), winSize);
+        fitSpriteToCoverSize(spr.data(), targetSize);
     });
     layer->addChild(lazy, z);
     lazy->loadFromFile(resolved.imagePath);
@@ -963,6 +1004,26 @@ void BackgroundManager::refreshOpenScenes() {
             applyToLayer(edit, "edit-level");
         } else if (auto* list = typeinfo_cast<LevelListLayer*>(child)) {
             applyToLayer(list, "level-lists");
+        } else if (auto* gsel = typeinfo_cast<GauntletSelectLayer*>(child)) {
+            applyToLayer(gsel, "gauntlets");
+        } else if (auto* gaunt = typeinfo_cast<GauntletLayer*>(child)) {
+            applyToLayer(gaunt, "gauntlets");
+        } else if (auto* lb = typeinfo_cast<LeaderboardsLayer*>(child)) {
+            applyToLayer(lb, "leaderboards");
+        } else if (auto* tr = typeinfo_cast<SecretRewardsLayer*>(child)) {
+            applyToLayer(tr, "treasure-room");
+        } else if (auto* tower = typeinfo_cast<LevelAreaLayer*>(child)) {
+            applyToLayer(tower, "tower");
+        } else if (auto* towerIn = typeinfo_cast<LevelAreaInnerLayer*>(child)) {
+            applyToLayer(towerIn, "tower");
+        } else if (auto* sec1 = typeinfo_cast<SecretLayer*>(child)) {
+            applyToLayer(sec1, "vaults");
+        } else if (auto* sec2 = typeinfo_cast<SecretLayer2*>(child)) {
+            applyToLayer(sec2, "vaults");
+        } else if (auto* sec3 = typeinfo_cast<SecretLayer3*>(child)) {
+            applyToLayer(sec3, "vaults");
+        } else if (auto* sec4 = typeinfo_cast<SecretLayer4*>(child)) {
+            applyToLayer(sec4, "vaults");
         }
     }
 }
