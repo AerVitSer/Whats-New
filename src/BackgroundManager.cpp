@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <random>
 
 using namespace geode::prelude;
@@ -34,6 +35,11 @@ namespace {
     constexpr auto kCustomBgNodeId = "avs-custom-menu-bg"_spr;
     constexpr auto kMainMenuHideFlag = "avs-main-menu-bg-active"_spr;
 
+    bool pathExists(asp::fs::Path const& p) {
+        std::error_code ec;
+        return std::filesystem::exists(std::filesystem::path(p.string()), ec);
+    }
+
     uint64_t fnv1a64(std::vector<uint8_t> const& data) {
         uint64_t h = 14695981039346656037ULL;
         for (uint8_t b : data) {
@@ -43,7 +49,7 @@ namespace {
         return h;
     }
 
-    bool computeFileSignature(std::filesystem::path const& path, uint64_t& outSize, uint64_t& outHash) {
+    bool computeFileSignature(asp::fs::Path const& path, uint64_t& outSize, uint64_t& outHash) {
         auto res = file::readBinary(path);
         if (!res) return false;
         auto bytes = res.unwrap();
@@ -115,7 +121,7 @@ namespace {
         float scaleX,
         float scaleY,
         float rotationDeg,
-        std::filesystem::path const& outPath
+        asp::fs::Path const& outPath
     ) {
         if (!src || outW <= 0 || outH <= 0) return false;
         auto* tex = src->getTexture();
@@ -206,35 +212,35 @@ std::vector<BgSpotDef> const& BackgroundManager::spotDefinitions() {
     return kSpots;
 }
 
-std::filesystem::path BackgroundManager::baseDir() const {
+asp::fs::Path BackgroundManager::baseDir() const {
     return Mod::get()->getSaveDir() / "backgrounds";
 }
 
-std::filesystem::path BackgroundManager::uncroppedDir() const {
+asp::fs::Path BackgroundManager::uncroppedDir() const {
     return baseDir() / "uncropped";
 }
 
-std::filesystem::path BackgroundManager::croppedDir() const {
+asp::fs::Path BackgroundManager::croppedDir() const {
     return baseDir() / "cropped";
 }
 
-std::filesystem::path BackgroundManager::thumbsDir() const {
+asp::fs::Path BackgroundManager::thumbsDir() const {
     return baseDir() / "thumbs";
 }
 
-std::filesystem::path BackgroundManager::uncroppedImagePath(UncroppedBg const& item) const {
+asp::fs::Path BackgroundManager::uncroppedImagePath(UncroppedBg const& item) const {
     return uncroppedDir() / item.fileName;
 }
 
-std::filesystem::path BackgroundManager::uncroppedThumbPath(UncroppedBg const& item) const {
+asp::fs::Path BackgroundManager::uncroppedThumbPath(UncroppedBg const& item) const {
     return thumbsDir() / item.thumbName;
 }
 
-std::filesystem::path BackgroundManager::croppedImagePath(CroppedBg const& item) const {
+asp::fs::Path BackgroundManager::croppedImagePath(CroppedBg const& item) const {
     return croppedDir() / item.fileName;
 }
 
-std::filesystem::path BackgroundManager::croppedThumbPath(CroppedBg const& item) const {
+asp::fs::Path BackgroundManager::croppedThumbPath(CroppedBg const& item) const {
     return thumbsDir() / item.thumbName;
 }
 
@@ -266,7 +272,7 @@ void BackgroundManager::ensureLoaded() {
             u.contentHash = v["contentHash"].as<uint64_t>().unwrapOr(0);
             u.width = v["width"].as<int>().unwrapOr(0);
             u.height = v["height"].as<int>().unwrapOr(0);
-            if (!u.id.empty() && !u.fileName.empty() && std::filesystem::exists(uncroppedImagePath(u))) {
+            if (!u.id.empty() && !u.fileName.empty() && pathExists(uncroppedImagePath(u))) {
                 m_uncropped.push_back(std::move(u));
             }
         }
@@ -285,7 +291,7 @@ void BackgroundManager::ensureLoaded() {
             c.contentHash = v["contentHash"].as<uint64_t>().unwrapOr(0);
             c.width = v["width"].as<int>().unwrapOr(0);
             c.height = v["height"].as<int>().unwrapOr(0);
-            if (!c.id.empty() && !c.fileName.empty() && std::filesystem::exists(croppedImagePath(c))) {
+            if (!c.id.empty() && !c.fileName.empty() && pathExists(croppedImagePath(c))) {
                 m_cropped.push_back(std::move(c));
             }
         }
@@ -461,8 +467,8 @@ bool BackgroundManager::deleteUncropped(std::string const& id) {
             removeCachedTexture(imgP);
             removeCachedTexture(thmP);
             std::error_code ec;
-            std::filesystem::remove(imgP, ec);
-            std::filesystem::remove(thmP, ec);
+            std::filesystem::remove(std::filesystem::path(imgP.string()), ec);
+            std::filesystem::remove(std::filesystem::path(thmP.string()), ec);
             m_uncropped.erase(it);
             for (auto& c : m_cropped) {
                 if (c.sourceId == id) c.sourceId.clear();
@@ -483,8 +489,8 @@ bool BackgroundManager::deleteCropped(std::string const& id) {
             removeCachedTexture(imgP);
             removeCachedTexture(thmP);
             std::error_code ec;
-            std::filesystem::remove(imgP, ec);
-            std::filesystem::remove(thmP, ec);
+            std::filesystem::remove(std::filesystem::path(imgP.string()), ec);
+            std::filesystem::remove(std::filesystem::path(thmP.string()), ec);
             m_cropped.erase(it);
             if (m_activeCroppedId == id) {
                 m_activeCroppedId.clear();
@@ -519,15 +525,15 @@ std::string BackgroundManager::generateUniqueId(std::string const& prefix) const
     return fmt::format("{}_{}_{}", prefix, nowMs, ++s_counter);
 }
 
-void BackgroundManager::removeCachedTexture(std::filesystem::path const& p) const {
-    if (p.empty()) return;
+void BackgroundManager::removeCachedTexture(asp::fs::Path const& p) const {
     auto pathStr = p.string();
+    if (pathStr.empty()) return;
     if (auto* tc = CCTextureCache::sharedTextureCache()) {
         tc->removeTextureForKey(pathStr.c_str());
     }
 }
 
-bool BackgroundManager::buildThumbnailFile(std::filesystem::path const& srcImagePath, std::filesystem::path const& dstThumbPath) {
+bool BackgroundManager::buildThumbnailFile(asp::fs::Path const& srcImagePath, asp::fs::Path const& dstThumbPath) {
     auto srcStr = srcImagePath.string();
     auto* spr = CCSprite::create(srcStr.c_str());
     if (!spr || !spr->getTexture()) return false;
@@ -553,11 +559,11 @@ bool BackgroundManager::buildThumbnailFile(std::filesystem::path const& srcImage
     return ok;
 }
 
-BackgroundManager::ImportResult BackgroundManager::importUncroppedFile(std::filesystem::path const& srcPath) {
+BackgroundManager::ImportResult BackgroundManager::importUncroppedFile(asp::fs::Path const& srcPath) {
     ensureLoaded();
     ImportResult res;
 
-    if (!std::filesystem::exists(srcPath)) {
+    if (!pathExists(srcPath)) {
         res.message = "Selected file does not exist.";
         return res;
     }
@@ -570,7 +576,7 @@ BackgroundManager::ImportResult BackgroundManager::importUncroppedFile(std::file
     }
 
     for (auto const& u : m_uncropped) {
-        if (u.fileSize == fSize && u.contentHash == fHash && std::filesystem::exists(uncroppedImagePath(u))) {
+        if (u.fileSize == fSize && u.contentHash == fHash && pathExists(uncroppedImagePath(u))) {
             res.ok = true;
             res.alreadyExisted = true;
             res.existingId = u.id;
@@ -580,7 +586,7 @@ BackgroundManager::ImportResult BackgroundManager::importUncroppedFile(std::file
     }
 
     for (auto const& c : m_cropped) {
-        if (c.fileSize == fSize && c.contentHash == fHash && std::filesystem::exists(croppedImagePath(c))) {
+        if (c.fileSize == fSize && c.contentHash == fHash && pathExists(croppedImagePath(c))) {
             res.ok = true;
             res.alreadyExisted = true;
             res.wasCroppedDuplicate = true;
@@ -602,8 +608,9 @@ BackgroundManager::ImportResult BackgroundManager::importUncroppedFile(std::file
         return res;
     }
 
+    std::filesystem::path stdSrc(srcStr);
     std::string id = generateUniqueId("uncrop");
-    std::string ext = srcPath.extension().string();
+    std::string ext = stdSrc.extension().string();
     if (ext.empty()) ext = ".png";
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
@@ -615,7 +622,12 @@ BackgroundManager::ImportResult BackgroundManager::importUncroppedFile(std::file
     auto thumbPath = thumbsDir() / thumbName;
 
     std::error_code ec;
-    std::filesystem::copy_file(srcPath, dstPath, std::filesystem::copy_options::overwrite_existing, ec);
+    std::filesystem::copy_file(
+        stdSrc,
+        std::filesystem::path(dstPath.string()),
+        std::filesystem::copy_options::overwrite_existing,
+        ec
+    );
     if (ec) {
         res.message = "Failed to copy image into storage.";
         return res;
@@ -625,7 +637,7 @@ BackgroundManager::ImportResult BackgroundManager::importUncroppedFile(std::file
 
     UncroppedBg entry;
     entry.id = id;
-    entry.name = srcPath.stem().string();
+    entry.name = stdSrc.stem().string();
     if (entry.name.empty()) entry.name = "Background";
     entry.fileName = fileName;
     entry.thumbName = thumbName;
@@ -815,7 +827,7 @@ ResolvedBackground BackgroundManager::resolveForSpot(std::string const& spotKey)
 
         if (auto const* crop = findCropped(chosen->croppedId)) {
             auto p = croppedImagePath(*crop);
-            if (std::filesystem::exists(p)) {
+            if (pathExists(p)) {
                 out.active = true;
                 out.imagePath = p;
                 out.tint = { chosen->colorR, chosen->colorG, chosen->colorB };
@@ -827,7 +839,7 @@ ResolvedBackground BackgroundManager::resolveForSpot(std::string const& spotKey)
     if (!m_activeCroppedId.empty()) {
         if (auto const* crop = findCropped(m_activeCroppedId)) {
             auto p = croppedImagePath(*crop);
-            if (std::filesystem::exists(p)) {
+            if (pathExists(p)) {
                 out.active = true;
                 out.imagePath = p;
                 out.tint = { 255, 255, 255 };
