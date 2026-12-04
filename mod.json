@@ -8,7 +8,7 @@
 	"id": "aervitser.avs-qol-utilities",
 	"name": "AVS QoL & Utilities",
 	"developer": "AerVitSer",
-	"description": "A modular Quality of Life bundle featuring What's New?, Garage icon progress bars, interactive profile stat popups, comment search & filters, softbody icons, aspect ratio lock, and more.",
+	"description": "A modular Quality of Life bundle featuring What's New?, Garage icon & color progress bars, custom cropped menu backgrounds, comment search & filters, softbody icons, aspect ratio lock, and more.",
 	"tags": ["enhancement", "interface", "utility", "offline"],
 	"dependencies": {
 		"geode.node-ids": ">=v1.24.0",
@@ -77,8 +77,14 @@
 		},
 		"icon-progress-bars": {
 			"type": "bool",
-			"name": "Garage Icon Progress Bars",
-			"description": "Display progress bars on locked Garage icons showing exact unlock progress or chest/vault/gauntlet tags.",
+			"name": "Garage Icon & Color Progress Bars",
+			"description": "Display progress bars on locked Garage icons and colors showing exact unlock progress or chest/vault/gauntlet/2.21 tags.",
+			"default": true
+		},
+		"custom-menu-backgrounds": {
+			"type": "bool",
+			"name": "Custom Menu Backgrounds",
+			"description": "Enable custom cropped backgrounds, main menu player/ground hiding, and per-page weighted background pools configured from the Garage.",
 			"default": true
 		},
 		"restore-profile-diamonds": {
@@ -87,11 +93,18 @@
 			"description": "Display a player's diamond count back on the main profile stats bar.",
 			"default": true
 		},
+		"profile-popups-notice": {
+			"type": "title",
+			"name": "Interactive Profile Stat Popups (Temporarily Unavailable)",
+			"description": "Interactive beaten-level stat popups are temporarily disabled while scroll layout and rate-limiting are reworked."
+		},
 		"profile-level-popups": {
 			"type": "bool",
 			"name": "Interactive Profile Stat Popups",
-			"description": "Make star, moon, and demon counts on your profile and breakdown popups clickable to view beaten levels.",
-			"default": true
+			"description": "Temporarily unavailable.",
+			"default": false,
+			"enable-if": "saved:profile-popups-available",
+			"enable-if-description": "Temporarily disabled while layout and fetch rate-limiting are reworked."
 		},
 		"hide-blocked-comments": {
 			"type": "bool",
