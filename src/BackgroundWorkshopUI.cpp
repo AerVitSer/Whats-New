@@ -7,6 +7,7 @@
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/NodeIDs.hpp>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
@@ -32,7 +33,7 @@ namespace {
     }
 
     CCNode* createGarageWorkshopIcon() {
-        if (auto* custom = CCSprite::create("bg-workshop-btn.png"_spr)) {
+        if (auto* custom = CCSprite::create("bg.png"_spr)) {
             geode::cocos::limitNodeSize(custom, { 34.f, 34.f }, 1.f, 0.05f);
             return custom;
         }
@@ -44,14 +45,48 @@ namespace {
         );
     }
 
-    CCNode* createButtonWithCustomOrText(char const* customSprite, char const* text, char const* btnBg, float iconMax, float btnScale) {
-        if (auto* spr = CCSprite::create(customSprite)) {
-            geode::cocos::limitNodeSize(spr, { iconMax, iconMax }, 1.f, 0.05f);
-            return spr;
+    CCNode* createSpriteOrTextButton(char const* customSprite, char const* text, char const* btnBg, float iconMax, float btnScale) {
+        if (customSprite && customSprite[0] != '\0') {
+            if (auto* spr = CCSprite::create(customSprite)) {
+                geode::cocos::limitNodeSize(spr, { iconMax, iconMax }, 1.f, 0.05f);
+                return spr;
+            }
         }
         auto* bs = ButtonSprite::create(text, "goldFont.fnt", btnBg, 0.7f);
         bs->setScale(btnScale);
         return bs;
+    }
+
+    CCNode* createDpadKeySprite(float rotationDeg) {
+        auto* cap = CCScale9Sprite::create("square02b_001.png");
+        cap->setContentSize({ 22.f, 22.f });
+        cap->setColor({ 225, 228, 232 });
+        cap->setOpacity(255);
+
+        auto* border = CCScale9Sprite::create("square02b_001.png");
+        border->setContentSize({ 24.f, 24.f });
+        border->setColor({ 35, 35, 40 });
+        border->setOpacity(255);
+        border->setPosition({ 12.f, 12.f });
+
+        cap->setPosition({ 12.f, 12.f });
+        border->addChild(cap, 1);
+
+        if (auto* arrow = CCSprite::create("arrow.png"_spr)) {
+            geode::cocos::limitNodeSize(arrow, { 13.f, 13.f }, 1.f, 0.05f);
+            arrow->setRotation(rotationDeg);
+            arrow->setPosition({ 12.f, 12.f });
+            border->addChild(arrow, 2);
+        } else {
+            auto* fallback = CCLabelBMFont::create("^", "bigFont.fnt");
+            fallback->setScale(0.45f);
+            fallback->setColor({ 20, 20, 20 });
+            fallback->setRotation(rotationDeg);
+            fallback->setPosition({ 12.f, 12.f });
+            border->addChild(fallback, 2);
+        }
+
+        return border;
     }
 
     LazySprite* createThumbNode(asp::fs::Path const& thumbPath, asp::fs::Path const& fallbackFullPath, CCSize boxSize) {
@@ -331,9 +366,15 @@ namespace {
 
         bool init() override {
             if (!CCLayer::init()) return false;
-            this->setTouchMode(kCCTouchesAllAtOnce);
+            this->setTouchMode(kCCTouchesOneByOne);
             this->setTouchEnabled(true);
             return true;
+        }
+
+        void registerWithTouchDispatcher() override {
+            auto* td = CCDirector::get()->getTouchDispatcher();
+            int prio = std::min(-128, td->getTargetPrio()) - 10;
+            td->addTargetedDelegate(this, prio, true);
         }
 
         bool isInside(CCPoint worldPt) const {
@@ -343,33 +384,25 @@ namespace {
             return local.x >= 0.f && local.y >= 0.f && local.x <= sz.width && local.y <= sz.height;
         }
 
-        void ccTouchesBegan(CCSet* touches, CCEvent*) override {
-            if (!touches) return;
-            for (CCSetIterator it = touches->begin(); it != touches->end(); ++it) {
-                auto* t = static_cast<CCTouch*>(*it);
-                if (!t) continue;
-                if (isInside(t->getLocation())) {
-                    m_touches[t->getID()] = t->getLocation();
-                }
-            }
+        bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
+            if (!touch || !this->isRunning() || !this->isVisible()) return false;
+            CCPoint loc = touch->getLocation();
+            if (!isInside(loc)) return false;
+            m_touches[touch->getID()] = loc;
+            return true;
         }
 
-        void ccTouchesMoved(CCSet* touches, CCEvent*) override {
-            if (!touches) return;
+        void ccTouchMoved(CCTouch* touch, CCEvent*) override {
+            if (!touch) return;
+            auto it = m_touches.find(touch->getID());
+            if (it == m_touches.end()) return;
 
+            CCPoint cur = touch->getLocation();
             if (m_touches.size() == 1) {
-                for (CCSetIterator it = touches->begin(); it != touches->end(); ++it) {
-                    auto* t = static_cast<CCTouch*>(*it);
-                    if (!t) continue;
-                    auto found = m_touches.find(t->getID());
-                    if (found != m_touches.end()) {
-                        CCPoint cur = t->getLocation();
-                        CCPoint delta = cur - found->second;
-                        found->second = cur;
-                        if (m_onPan) m_onPan(delta);
-                    }
-                }
-            } else if (m_touches.size() >= 2) {
+                CCPoint delta = cur - it->second;
+                it->second = cur;
+                if (m_onPan) m_onPan(delta);
+            } else {
                 auto itMap = m_touches.begin();
                 int idA = itMap->first;
                 CCPoint oldA = itMap->second;
@@ -377,36 +410,33 @@ namespace {
                 int idB = itMap->first;
                 CCPoint oldB = itMap->second;
 
-                CCPoint newA = oldA;
-                CCPoint newB = oldB;
-                for (CCSetIterator it = touches->begin(); it != touches->end(); ++it) {
-                    auto* t = static_cast<CCTouch*>(*it);
-                    if (!t) continue;
-                    if (t->getID() == idA) newA = t->getLocation();
-                    else if (t->getID() == idB) newB = t->getLocation();
-                }
+                it->second = cur;
+                if (touch->getID() != idA && touch->getID() != idB) return;
+
+                CCPoint newA = (touch->getID() == idA) ? cur : oldA;
+                CCPoint newB = (touch->getID() == idB) ? cur : oldB;
 
                 float oldDist = ccpDistance(oldA, oldB);
                 float newDist = ccpDistance(newA, newB);
-                m_touches[idA] = newA;
-                m_touches[idB] = newB;
-
                 if (oldDist > 8.f && newDist > 8.f && m_onPinchZoom) {
                     m_onPinchZoom(newDist / oldDist);
+                }
+
+                CCPoint oldMid = (oldA + oldB) * 0.5f;
+                CCPoint newMid = (newA + newB) * 0.5f;
+                CCPoint midDelta = newMid - oldMid;
+                if (m_onPan && (std::abs(midDelta.x) > 0.01f || std::abs(midDelta.y) > 0.01f)) {
+                    m_onPan(midDelta);
                 }
             }
         }
 
-        void ccTouchesEnded(CCSet* touches, CCEvent*) override {
-            if (!touches) return;
-            for (CCSetIterator it = touches->begin(); it != touches->end(); ++it) {
-                auto* t = static_cast<CCTouch*>(*it);
-                if (t) m_touches.erase(t->getID());
-            }
+        void ccTouchEnded(CCTouch* touch, CCEvent*) override {
+            if (touch) m_touches.erase(touch->getID());
         }
 
-        void ccTouchesCancelled(CCSet* touches, CCEvent*) override {
-            ccTouchesEnded(touches, nullptr);
+        void ccTouchCancelled(CCTouch* touch, CCEvent*) override {
+            if (touch) m_touches.erase(touch->getID());
         }
     };
 
@@ -426,7 +456,7 @@ namespace {
         CCPoint m_panOffset{ 0.f, 0.f };
 
         bool init(std::string const& uncroppedId, std::string const& existingCropId, std::string const& initialName, std::function<void(bool)> onFinished) {
-            if (!Popup::init(430.f, 278.f)) return false;
+            if (!Popup::init(450.f, 290.f)) return false;
 
             m_uncroppedId = uncroppedId;
             m_existingCropId = existingCropId;
@@ -447,17 +477,17 @@ namespace {
 
             auto winSize = CCDirector::get()->getWinSize();
             float aspect = winSize.height > 1.f ? (winSize.width / winSize.height) : (16.f / 9.f);
-            float frameH = 148.f;
-            float frameW = std::min(320.f, frameH * aspect);
-            if (frameW > 300.f) {
-                frameW = 300.f;
+            float frameH = 160.f;
+            float frameW = frameH * aspect;
+            if (frameW > 286.f) {
+                frameW = 286.f;
                 frameH = frameW / aspect;
             }
             m_frameSize = CCSize{ frameW, frameH };
 
             auto size = m_mainLayer->getContentSize();
-            float frameX = (size.width - frameW) * 0.5f - 28.f;
-            float frameY = 74.f;
+            float frameX = 16.f + (286.f - frameW) * 0.5f;
+            float frameY = 72.f + (160.f - frameH) * 0.5f;
 
             auto* frameBorder = CCScale9Sprite::create("square02b_001.png");
             frameBorder->setContentSize({ frameW + 6.f, frameH + 6.f });
@@ -509,40 +539,104 @@ namespace {
             );
             clipper->addChild(touchLayer, 5);
 
+            float panelW = 118.f;
+            float panelH = 194.f;
+            float panelCenterX = size.width - 70.f;
+            float panelCenterY = 152.f;
+
+            auto* panelBg = CCScale9Sprite::create("square02b_001.png");
+            panelBg->setContentSize({ panelW, panelH });
+            panelBg->setColor({ 86, 46, 22 });
+            panelBg->setOpacity(230);
+            panelBg->setPosition({ panelCenterX, panelCenterY });
+            m_mainLayer->addChild(panelBg, 2);
+
             auto* toolMenu = CCMenu::create();
             toolMenu->setPosition({ 0.f, 0.f });
             m_mainLayer->addChild(toolMenu, 6);
 
-            float rightX = frameX + frameW + 34.f;
-            float topToolY = frameY + frameH - 14.f;
-
-            auto addToolBtn = [&](char const* customSpr, char const* label, float y, SEL_MenuHandler cb) {
-                auto* vis = createButtonWithCustomOrText(customSpr, label, "GJ_button_05.png", 20.f, 0.48f);
-                auto* btn = CCMenuItemSpriteExtra::create(vis, this, cb);
-                btn->setPosition({ rightX, y });
-                toolMenu->addChild(btn);
+            auto addSectionLabel = [&](char const* title, float y) {
+                auto* lbl = CCLabelBMFont::create(title, "goldFont.fnt");
+                lbl->setScale(0.40f);
+                lbl->setPosition({ panelCenterX, y });
+                m_mainLayer->addChild(lbl, 5);
             };
 
-            addToolBtn("bg-zoom-in.png"_spr, "Zoom +", topToolY, menu_selector(CropBackgroundPopup::onZoomIn));
-            addToolBtn("bg-zoom-out.png"_spr, "Zoom -", topToolY - 28.f, menu_selector(CropBackgroundPopup::onZoomOut));
-            addToolBtn("bg-rotate-left.png"_spr, "Rot -90", topToolY - 56.f, menu_selector(CropBackgroundPopup::onRotLeft90));
-            addToolBtn("bg-rotate-right.png"_spr, "Rot +90", topToolY - 84.f, menu_selector(CropBackgroundPopup::onRotRight90));
-            addToolBtn("", "Rot +5", topToolY - 112.f, menu_selector(CropBackgroundPopup::onRotFine));
-            addToolBtn("", "Reset", topToolY - 140.f, menu_selector(CropBackgroundPopup::onResetView));
+            addSectionLabel("Zoom", 237.f);
+            auto* zoomInVis = createSpriteOrTextButton("zoom-in.png"_spr, "+", "GJ_button_01.png", 23.f, 0.48f);
+            auto* zoomInBtn = CCMenuItemSpriteExtra::create(zoomInVis, this, menu_selector(CropBackgroundPopup::onZoomIn));
+            zoomInBtn->setPosition({ panelCenterX - 20.f, 217.f });
+            toolMenu->addChild(zoomInBtn);
+
+            auto* zoomOutVis = createSpriteOrTextButton("zoom-out.png"_spr, "-", "GJ_button_06.png", 23.f, 0.48f);
+            auto* zoomOutBtn = CCMenuItemSpriteExtra::create(zoomOutVis, this, menu_selector(CropBackgroundPopup::onZoomOut));
+            zoomOutBtn->setPosition({ panelCenterX + 20.f, 217.f });
+            toolMenu->addChild(zoomOutBtn);
+
+            addSectionLabel("Rotate", 193.f);
+            auto* rotLVis = createSpriteOrTextButton("undo.png"_spr, "-90", "GJ_button_05.png", 23.f, 0.44f);
+            auto* rotLBtn = CCMenuItemSpriteExtra::create(rotLVis, this, menu_selector(CropBackgroundPopup::onRotLeft90));
+            rotLBtn->setPosition({ panelCenterX - 20.f, 173.f });
+            toolMenu->addChild(rotLBtn);
+
+            auto* rotRVis = createSpriteOrTextButton("redo.png"_spr, "+90", "GJ_button_05.png", 23.f, 0.44f);
+            auto* rotRBtn = CCMenuItemSpriteExtra::create(rotRVis, this, menu_selector(CropBackgroundPopup::onRotRight90));
+            rotRBtn->setPosition({ panelCenterX + 20.f, 173.f });
+            toolMenu->addChild(rotRBtn);
+
+            auto* rot5Spr = ButtonSprite::create("+5 deg", "goldFont.fnt", "GJ_button_04.png", 0.7f);
+            rot5Spr->setScale(0.38f);
+            auto* rot5Btn = CCMenuItemSpriteExtra::create(rot5Spr, this, menu_selector(CropBackgroundPopup::onRotFine));
+            rot5Btn->setPosition({ panelCenterX - 22.f, 151.f });
+            toolMenu->addChild(rot5Btn);
+
+            auto* resetSpr = ButtonSprite::create("Reset", "goldFont.fnt", "GJ_button_04.png", 0.7f);
+            resetSpr->setScale(0.38f);
+            auto* resetBtn = CCMenuItemSpriteExtra::create(resetSpr, this, menu_selector(CropBackgroundPopup::onResetView));
+            resetBtn->setPosition({ panelCenterX + 22.f, 151.f });
+            toolMenu->addChild(resetBtn);
+
+            addSectionLabel("Move", 131.f);
+            float dpadCenterX = panelCenterX;
+            float dpadTopY = 109.f;
+            float dpadBotY = 82.f;
+            float dpadStepX = 27.f;
+
+            auto* upBtn = CCMenuItemSpriteExtra::create(createDpadKeySprite(0.f), this, menu_selector(CropBackgroundPopup::onMoveUp));
+            upBtn->setPosition({ dpadCenterX, dpadTopY });
+            toolMenu->addChild(upBtn);
+
+            auto* leftBtn = CCMenuItemSpriteExtra::create(createDpadKeySprite(-90.f), this, menu_selector(CropBackgroundPopup::onMoveLeft));
+            leftBtn->setPosition({ dpadCenterX - dpadStepX, dpadBotY });
+            toolMenu->addChild(leftBtn);
+
+            auto* downBtn = CCMenuItemSpriteExtra::create(createDpadKeySprite(180.f), this, menu_selector(CropBackgroundPopup::onMoveDown));
+            downBtn->setPosition({ dpadCenterX, dpadBotY });
+            toolMenu->addChild(downBtn);
+
+            auto* rightBtn = CCMenuItemSpriteExtra::create(createDpadKeySprite(90.f), this, menu_selector(CropBackgroundPopup::onMoveRight));
+            rightBtn->setPosition({ dpadCenterX + dpadStepX, dpadBotY });
+            toolMenu->addChild(rightBtn);
 
             auto* infoLbl = CCLabelBMFont::create("", "chatFont.fnt");
-            infoLbl->setScale(0.55f);
+            infoLbl->setScale(0.54f);
             infoLbl->setColor({ 255, 235, 195 });
-            infoLbl->setPosition({ frameX + frameW * 0.5f, frameY - 11.f });
+            infoLbl->setPosition({ frameX + frameW * 0.5f, 56.f });
             m_mainLayer->addChild(infoLbl, 4);
             m_infoLabel = infoLbl;
             updateInfoLabel();
 
-            auto* nameInput = geode::TextInput::create(210.f, "Cropped Background Name");
+            auto* nameLbl = CCLabelBMFont::create("Name:", "goldFont.fnt");
+            nameLbl->setScale(0.45f);
+            nameLbl->setAnchorPoint({ 0.f, 0.5f });
+            nameLbl->setPosition({ 18.f, 28.f });
+            m_mainLayer->addChild(nameLbl, 5);
+
+            auto* nameInput = geode::TextInput::create(200.f, "Cropped Background Name");
             nameInput->setCommonFilter(CommonFilter::Any);
             nameInput->setScale(0.84f);
             nameInput->setString(initialName.empty() ? uncropped->name : initialName, false);
-            nameInput->setPosition({ 136.f, 30.f });
+            nameInput->setPosition({ 148.f, 28.f });
             m_mainLayer->addChild(nameInput, 5);
             m_nameInput = nameInput;
 
@@ -553,13 +647,13 @@ namespace {
             auto* cancelSpr = ButtonSprite::create("Cancel", "goldFont.fnt", "GJ_button_06.png", 0.8f);
             cancelSpr->setScale(0.68f);
             auto* cancelBtn = CCMenuItemSpriteExtra::create(cancelSpr, this, menu_selector(CropBackgroundPopup::onCancel));
-            cancelBtn->setPosition({ size.width - 122.f, 30.f });
+            cancelBtn->setPosition({ size.width - 122.f, 28.f });
             bottomMenu->addChild(cancelBtn);
 
             auto* cropSpr = ButtonSprite::create("Crop", "goldFont.fnt", "GJ_button_01.png", 0.8f);
             cropSpr->setScale(0.68f);
             auto* cropBtn = CCMenuItemSpriteExtra::create(cropSpr, this, menu_selector(CropBackgroundPopup::onDoCrop));
-            cropBtn->setPosition({ size.width - 52.f, 30.f });
+            cropBtn->setPosition({ size.width - 50.f, 28.f });
             bottomMenu->addChild(cropBtn);
 
             return true;
@@ -610,6 +704,26 @@ namespace {
             m_zoom = 1.f;
             m_rotationDeg = 0.f;
             m_panOffset = CCPoint{ 0.f, 0.f };
+            applyTransformToPreview();
+        }
+
+        void onMoveUp(CCObject*) {
+            m_panOffset.y += 8.f;
+            applyTransformToPreview();
+        }
+
+        void onMoveDown(CCObject*) {
+            m_panOffset.y -= 8.f;
+            applyTransformToPreview();
+        }
+
+        void onMoveLeft(CCObject*) {
+            m_panOffset.x -= 8.f;
+            applyTransformToPreview();
+        }
+
+        void onMoveRight(CCObject*) {
+            m_panOffset.x += 8.f;
             applyTransformToPreview();
         }
 
@@ -668,22 +782,34 @@ namespace {
         Ref<geode::ScrollLayer> m_scroll;
 
         bool init(std::function<void(std::string const&)> onPick) {
-            if (!Popup::init(330.f, 235.f)) return false;
+            if (!Popup::init(340.f, 240.f)) return false;
             m_onPick = std::move(onPick);
             this->setTitle("Select Cropped Background");
 
             auto size = m_mainLayer->getContentSize();
             float listW = size.width - 26.f;
-            float listH = 162.f;
+            float listH = 158.f;
+
+            auto* hdrLbl = CCLabelBMFont::create("Cropped Backgrounds", "goldFont.fnt");
+            hdrLbl->setScale(0.38f);
+            hdrLbl->setAnchorPoint({ 0.f, 0.5f });
+            hdrLbl->setPosition({ 18.f, 190.f });
+            m_mainLayer->addChild(hdrLbl, 3);
+
+            auto* actLbl = CCLabelBMFont::create("Action", "goldFont.fnt");
+            actLbl->setScale(0.38f);
+            actLbl->setAnchorPoint({ 1.f, 0.5f });
+            actLbl->setPosition({ size.width - 22.f, 190.f });
+            m_mainLayer->addChild(actLbl, 3);
 
             auto* bg = CCScale9Sprite::create("square02b_001.png");
             bg->setContentSize({ listW, listH });
             bg->setColor({ 86, 46, 22 });
             bg->setOpacity(240);
-            bg->setPosition({ size.width * 0.5f, 22.f + listH * 0.5f });
+            bg->setPosition({ size.width * 0.5f, 20.f + listH * 0.5f });
             m_mainLayer->addChild(bg, 1);
 
-            m_scroll = createContainedScroll(m_mainLayer, { listW - 8.f, listH - 8.f }, { 17.f, 26.f }, 3);
+            m_scroll = createContainedScroll(m_mainLayer, { listW - 8.f, listH - 8.f }, { 17.f, 24.f }, 3);
             populate();
             return true;
         }
@@ -735,7 +861,7 @@ namespace {
 
                     auto* nameLbl = CCLabelBMFont::create(c.name.c_str(), "bigFont.fnt");
                     nameLbl->setAnchorPoint({ 0.f, 0.5f });
-                    nameLbl->limitLabelWidth(155.f, 0.36f, 0.14f);
+                    nameLbl->limitLabelWidth(165.f, 0.36f, 0.14f);
                     nameLbl->setPosition({ 52.f, rowH * 0.5f });
                     row->addChild(nameLbl, 2);
 
@@ -791,7 +917,7 @@ namespace {
         std::vector<Ref<geode::TextInput>> m_weightInputs;
 
         bool init(std::string const& spotKey, std::string const& spotTitle, std::function<void()> onChanged) {
-            if (!Popup::init(385.f, 255.f)) return false;
+            if (!Popup::init(410.f, 266.f)) return false;
             m_spotKey = spotKey;
             m_spotTitle = spotTitle;
             m_onChanged = std::move(onChanged);
@@ -800,7 +926,20 @@ namespace {
 
             auto size = m_mainLayer->getContentSize();
             float listW = size.width - 26.f;
-            float listH = 164.f;
+            float listH = 158.f;
+
+            float hdrY = 212.f;
+            auto addHdr = [&](char const* txt, float x, CCPoint anchor) {
+                auto* lbl = CCLabelBMFont::create(txt, "goldFont.fnt");
+                lbl->setScale(0.36f);
+                lbl->setAnchorPoint(anchor);
+                lbl->setPosition({ x, hdrY });
+                m_mainLayer->addChild(lbl, 4);
+            };
+            addHdr("Background", 20.f, { 0.f, 0.5f });
+            addHdr("Weight %", size.width - 134.f, { 0.5f, 0.5f });
+            addHdr("Tint", size.width - 66.f, { 0.5f, 0.5f });
+            addHdr("Del", size.width - 28.f, { 0.5f, 0.5f });
 
             auto* bg = CCScale9Sprite::create("square02b_001.png");
             bg->setContentSize({ listW, listH });
@@ -818,13 +957,13 @@ namespace {
             auto* addSpr = ButtonSprite::create("Add Background", "goldFont.fnt", "GJ_button_01.png", 0.8f);
             addSpr->setScale(0.58f);
             auto* addBtn = CCMenuItemSpriteExtra::create(addSpr, this, menu_selector(SpotPoolPopup::onAddEntry));
-            addBtn->setPosition({ 86.f, 22.f });
+            addBtn->setPosition({ 92.f, 22.f });
             bottomMenu->addChild(addBtn);
 
             auto* clearSpr = ButtonSprite::create("Clear Spot", "goldFont.fnt", "GJ_button_06.png", 0.8f);
             clearSpr->setScale(0.58f);
             auto* clearBtn = CCMenuItemSpriteExtra::create(clearSpr, this, menu_selector(SpotPoolPopup::onClearSpot));
-            clearBtn->setPosition({ size.width * 0.5f + 16.f, 22.f });
+            clearBtn->setPosition({ size.width * 0.5f + 24.f, 22.f });
             bottomMenu->addChild(clearBtn);
 
             auto* saveSpr = ButtonSprite::create("Save", "goldFont.fnt", "GJ_button_02.png", 0.8f);
@@ -905,32 +1044,40 @@ namespace {
 
                     auto* nameLbl = CCLabelBMFont::create(crop ? crop->name.c_str() : "Missing", "bigFont.fnt");
                     nameLbl->setAnchorPoint({ 0.f, 0.5f });
-                    nameLbl->limitLabelWidth(105.f, 0.34f, 0.14f);
+                    nameLbl->limitLabelWidth(118.f, 0.34f, 0.14f);
                     nameLbl->setPosition({ 56.f, rowH * 0.5f });
                     row->addChild(nameLbl, 2);
 
-                    auto* weightInput = geode::TextInput::create(74.f, "100.00");
+                    auto* weightInput = geode::TextInput::create(70.f, "100.00");
                     weightInput->setCommonFilter(CommonFilter::Float);
-                    weightInput->setScale(0.68f);
+                    weightInput->setScale(0.66f);
                     weightInput->setString(singleEntry ? "100" : fmt::format("{:.2f}", e.weight), false);
                     weightInput->setEnabled(!singleEntry);
-                    weightInput->setPosition({ rowW - 110.f, rowH * 0.5f });
+                    weightInput->setPosition({ rowW - 122.f, rowH * 0.5f });
                     row->addChild(weightInput, 3);
                     m_weightInputs.push_back(weightInput);
 
                     auto* pctLbl = CCLabelBMFont::create("%", "bigFont.fnt");
                     pctLbl->setScale(0.32f);
-                    pctLbl->setPosition({ rowW - 76.f, rowH * 0.5f });
+                    pctLbl->setPosition({ rowW - 90.f, rowH * 0.5f });
                     row->addChild(pctLbl, 3);
+
+                    auto* swatchBorder = CCLayerColor::create({ 0, 0, 0, 220 }, 12.f, 12.f);
+                    swatchBorder->ignoreAnchorPointForPosition(false);
+                    swatchBorder->setAnchorPoint({ 0.5f, 0.5f });
+                    swatchBorder->setPosition({ rowW - 70.f, rowH * 0.5f });
+                    auto* swatchFill = CCLayerColor::create({ e.colorR, e.colorG, e.colorB, 255 }, 10.f, 10.f);
+                    swatchFill->setPosition({ 1.f, 1.f });
+                    swatchBorder->addChild(swatchFill);
+                    row->addChild(swatchBorder, 3);
 
                     auto* rMenu = CCMenu::create();
                     rMenu->setPosition({ 0.f, 0.f });
                     row->addChild(rMenu, 4);
 
                     CCNode* colorVis = nullptr;
-                    if (auto* customColorSpr = CCSprite::create("bg-color-btn.png"_spr)) {
-                        geode::cocos::limitNodeSize(customColorSpr, { 20.f, 20.f }, 1.f, 0.05f);
-                        customColorSpr->setColor({ e.colorR, e.colorG, e.colorB });
+                    if (auto* customColorSpr = CCSprite::create("color.png"_spr)) {
+                        geode::cocos::limitNodeSize(customColorSpr, { 22.f, 22.f }, 1.f, 0.05f);
                         colorVis = customColorSpr;
                     } else {
                         auto* border = CCLayerColor::create({ 0, 0, 0, 220 }, 20.f, 20.f);
@@ -945,7 +1092,7 @@ namespace {
                     rMenu->addChild(colorBtn);
 
                     auto* delSpr = CCSprite::createWithSpriteFrameName("GJ_deleteIcon_001.png");
-                    delSpr->setScale(0.62f);
+                    delSpr->setScale(0.60f);
                     auto* delBtn = CCMenuItemSpriteExtra::create(delSpr, this, menu_selector(SpotPoolPopup::onRemoveEntry));
                     delBtn->setTag(static_cast<int>(i));
                     delBtn->setPosition({ rowW - 18.f, rowH * 0.5f });
@@ -1034,21 +1181,33 @@ namespace {
         Ref<geode::ScrollLayer> m_scroll;
 
         bool init() {
-            if (!Popup::init(370.f, 260.f)) return false;
+            if (!Popup::init(388.f, 268.f)) return false;
             this->setTitle("Advanced Background Options");
 
             auto size = m_mainLayer->getContentSize();
             float listW = size.width - 26.f;
-            float listH = 186.f;
+            float listH = 180.f;
+
+            float hdrY = 214.f;
+            auto addHdr = [&](char const* txt, float x, CCPoint anchor) {
+                auto* lbl = CCLabelBMFont::create(txt, "goldFont.fnt");
+                lbl->setScale(0.36f);
+                lbl->setAnchorPoint(anchor);
+                lbl->setPosition({ x, hdrY });
+                m_mainLayer->addChild(lbl, 4);
+            };
+            addHdr("Menu / Screen", 22.f, { 0.f, 0.5f });
+            addHdr("Pool Status", size.width - 102.f, { 1.f, 0.5f });
+            addHdr("Configure", size.width - 42.f, { 0.5f, 0.5f });
 
             auto* bg = CCScale9Sprite::create("square02b_001.png");
             bg->setContentSize({ listW, listH });
             bg->setColor({ 86, 46, 22 });
             bg->setOpacity(240);
-            bg->setPosition({ size.width * 0.5f, 24.f + listH * 0.5f });
+            bg->setPosition({ size.width * 0.5f, 20.f + listH * 0.5f });
             m_mainLayer->addChild(bg, 1);
 
-            m_scroll = createContainedScroll(m_mainLayer, { listW - 8.f, listH - 8.f }, { 17.f, 28.f }, 3);
+            m_scroll = createContainedScroll(m_mainLayer, { listW - 8.f, listH - 8.f }, { 17.f, 24.f }, 3);
             rebuildList();
             return true;
         }
@@ -1086,7 +1245,7 @@ namespace {
 
                 auto* nameLbl = CCLabelBMFont::create(s.displayName, "bigFont.fnt");
                 nameLbl->setAnchorPoint({ 0.f, 0.5f });
-                nameLbl->limitLabelWidth(145.f, 0.36f, 0.14f);
+                nameLbl->limitLabelWidth(155.f, 0.36f, 0.14f);
                 nameLbl->setPosition({ 10.f, rowH * 0.5f });
                 row->addChild(nameLbl, 2);
 
@@ -1099,7 +1258,7 @@ namespace {
                 sumLbl->setAnchorPoint({ 1.f, 0.5f });
                 sumLbl->setScale(0.35f);
                 sumLbl->setColor(pool.entries.empty() ? ccColor3B{ 225, 215, 200 } : ccColor3B{ 165, 255, 165 });
-                sumLbl->setPosition({ rowW - 74.f, rowH * 0.5f });
+                sumLbl->setPosition({ rowW - 78.f, rowH * 0.5f });
                 row->addChild(sumLbl, 2);
 
                 auto* rMenu = CCMenu::create();
@@ -1158,13 +1317,16 @@ namespace {
         Ref<CCMenuItemSpriteExtra> m_uncroppedTabBtn;
         Ref<geode::TextInput> m_searchInput;
         Ref<geode::ScrollLayer> m_scroll;
+        Ref<CCLabelBMFont> m_colLeftLabel;
+        Ref<CCLabelBMFont> m_colMidLabel;
+        Ref<CCLabelBMFont> m_colRightLabel;
         Ref<CCLabelBMFont> m_pageLabel;
         Ref<CCLabelBMFont> m_perPageLabel;
         Ref<CCMenuItemSpriteExtra> m_prevPageBtn;
         Ref<CCMenuItemSpriteExtra> m_nextPageBtn;
 
         bool init() {
-            if (!Popup::init(450.f, 290.f)) return false;
+            if (!Popup::init(460.f, 296.f)) return false;
             this->setTitle("Menu Backgrounds");
 
             BackgroundManager::get().ensureLoaded();
@@ -1190,10 +1352,10 @@ namespace {
             topMenu->addChild(uncropTabBtn);
             m_uncroppedTabBtn = uncropTabBtn;
 
-            auto* searchInput = geode::TextInput::create(195.f, "Search backgrounds...");
+            auto* searchInput = geode::TextInput::create(205.f, "Search backgrounds...");
             searchInput->setCommonFilter(CommonFilter::Any);
             searchInput->setScale(0.75f);
-            searchInput->setPosition({ 296.f, topY });
+            searchInput->setPosition({ 304.f, topY });
             searchInput->setCallback([this](std::string const& txt) {
                 m_searchQuery = txt;
                 m_page = 0;
@@ -1208,10 +1370,32 @@ namespace {
             clearBtn->setPosition({ size.width - 28.f, topY });
             topMenu->addChild(clearBtn);
 
+            float hdrY = 230.f;
+            auto* colLeft = CCLabelBMFont::create("Preview / Name", "goldFont.fnt");
+            colLeft->setScale(0.35f);
+            colLeft->setAnchorPoint({ 0.f, 0.5f });
+            colLeft->setPosition({ 20.f, hdrY });
+            m_mainLayer->addChild(colLeft, 4);
+            m_colLeftLabel = colLeft;
+
+            auto* colMid = CCLabelBMFont::create("Global BG", "goldFont.fnt");
+            colMid->setScale(0.35f);
+            colMid->setAnchorPoint({ 0.5f, 0.5f });
+            colMid->setPosition({ size.width - 156.f, hdrY });
+            m_mainLayer->addChild(colMid, 4);
+            m_colMidLabel = colMid;
+
+            auto* colRight = CCLabelBMFont::create("Actions", "goldFont.fnt");
+            colRight->setScale(0.35f);
+            colRight->setAnchorPoint({ 0.5f, 0.5f });
+            colRight->setPosition({ size.width - 76.f, hdrY });
+            m_mainLayer->addChild(colRight, 4);
+            m_colRightLabel = colRight;
+
             float listW = size.width - 28.f;
-            float listH = 160.f;
+            float listH = 152.f;
             float listX = 14.f;
-            float listY = 64.f;
+            float listY = 70.f;
 
             auto* listBg = CCScale9Sprite::create("square02b_001.png");
             listBg->setContentSize({ listW, listH });
@@ -1226,7 +1410,7 @@ namespace {
             navMenu->setPosition({ 0.f, 0.f });
             m_mainLayer->addChild(navMenu, 6);
 
-            float pageY = 48.f;
+            float pageY = 53.f;
 
             auto* prevSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
             prevSpr->setScale(0.55f);
@@ -1269,13 +1453,18 @@ namespace {
             plusPgBtn->setPosition({ size.width - 34.f, pageY });
             navMenu->addChild(plusPgBtn);
 
-            float botY = 22.f;
+            float botY = 24.f;
 
-            auto* newSpr = ButtonSprite::create("New", "goldFont.fnt", "GJ_button_01.png", 0.8f);
-            newSpr->setScale(0.65f);
+            auto* newSpr = createSpriteOrTextButton("new.png"_spr, "New", "GJ_button_01.png", 32.f, 0.65f);
             auto* newBtn = CCMenuItemSpriteExtra::create(newSpr, this, menu_selector(MenuBackgroundsPopup::onNewImage));
-            newBtn->setPosition({ 58.f, botY });
+            newBtn->setPosition({ 40.f, botY });
             navMenu->addChild(newBtn);
+
+            auto* newLbl = CCLabelBMFont::create("Import", "goldFont.fnt");
+            newLbl->setScale(0.36f);
+            newLbl->setAnchorPoint({ 0.f, 0.5f });
+            newLbl->setPosition({ 60.f, botY });
+            m_mainLayer->addChild(newLbl, 6);
 
             auto* applySpr = ButtonSprite::create("Apply", "goldFont.fnt", "GJ_button_02.png", 0.8f);
             applySpr->setScale(0.65f);
@@ -1283,15 +1472,28 @@ namespace {
             applyBtn->setPosition({ size.width * 0.5f, botY });
             navMenu->addChild(applyBtn);
 
-            auto* advSpr = CircleButtonSprite::createWithSpriteFrameName(
-                "GJ_plusBtn_001.png",
-                1.f,
-                CircleBaseColor::Green,
-                CircleBaseSize::Small
-            );
-            advSpr->setScale(0.75f);
+            auto* advLbl = CCLabelBMFont::create("Per-Screen", "goldFont.fnt");
+            advLbl->setScale(0.36f);
+            advLbl->setAnchorPoint({ 1.f, 0.5f });
+            advLbl->setPosition({ size.width - 52.f, botY });
+            m_mainLayer->addChild(advLbl, 6);
+
+            CCNode* advSpr = nullptr;
+            if (auto* customPlus = CCSprite::create("plus.png"_spr)) {
+                geode::cocos::limitNodeSize(customPlus, { 28.f, 28.f }, 1.f, 0.05f);
+                advSpr = customPlus;
+            } else {
+                auto* fb = CircleButtonSprite::createWithSpriteFrameName(
+                    "GJ_plusBtn_001.png",
+                    1.f,
+                    CircleBaseColor::Green,
+                    CircleBaseSize::Small
+                );
+                fb->setScale(0.75f);
+                advSpr = fb;
+            }
             auto* advBtn = CCMenuItemSpriteExtra::create(advSpr, this, menu_selector(MenuBackgroundsPopup::onAdvanced));
-            advBtn->setPosition({ size.width - 30.f, botY });
+            advBtn->setPosition({ size.width - 32.f, botY });
             navMenu->addChild(advBtn);
 
             updateTabVisuals();
@@ -1319,6 +1521,9 @@ namespace {
                 );
                 spr->setScale(0.56f);
                 m_uncroppedTabBtn->setNormalImage(spr);
+            }
+            if (m_colMidLabel) {
+                m_colMidLabel->setVisible(m_showingCropped);
             }
             if (m_perPageLabel) {
                 m_perPageLabel->setString(fmt::format("{}/pg", BackgroundManager::get().itemsPerPage()).c_str());
@@ -1358,7 +1563,7 @@ namespace {
                 content->setContentSize({ scrollSize.width, contentH });
 
                 if (shown == 0) {
-                    auto* emptyLbl = CCLabelBMFont::create("No cropped backgrounds yet - tap New or Crop an uncropped image", "bigFont.fnt");
+                    auto* emptyLbl = CCLabelBMFont::create("No cropped backgrounds yet - tap New or Crop an image", "bigFont.fnt");
                     emptyLbl->setScale(0.30f);
                     emptyLbl->setPosition({ scrollSize.width * 0.5f, contentH * 0.5f });
                     content->addChild(emptyLbl);
@@ -1387,7 +1592,7 @@ namespace {
 
                         auto* nameLbl = CCLabelBMFont::create(c->name.c_str(), "bigFont.fnt");
                         nameLbl->setAnchorPoint({ 0.f, 0.5f });
-                        nameLbl->limitLabelWidth(155.f, 0.36f, 0.14f);
+                        nameLbl->limitLabelWidth(150.f, 0.36f, 0.14f);
                         nameLbl->setPosition({ 58.f, rowH - 12.f });
                         row->addChild(nameLbl, 2);
 
@@ -1402,24 +1607,30 @@ namespace {
                         row->addChild(rMenu, 3);
 
                         bool isActive = (mgr.activeCroppedId() == c->id);
-                        auto* checkSpr = CCSprite::createWithSpriteFrameName(isActive ? "GJ_checkOn_001.png" : "GJ_checkOff_001.png");
-                        checkSpr->setScale(0.68f);
-                        if (!isActive) checkSpr->setOpacity(165);
-                        auto* checkBtn = CCMenuItemSpriteExtra::create(checkSpr, this, menu_selector(MenuBackgroundsPopup::onToggleActiveCrop));
-                        checkBtn->setUserObject("crop-id"_spr, CCString::create(c->id));
-                        checkBtn->setPosition({ rowW - 134.f, rowH * 0.5f });
-                        rMenu->addChild(checkBtn);
+                        if (isActive) {
+                            auto* inUseSpr = createSpriteOrTextButton("in-use.png"_spr, "In Use", "GJ_button_04.png", 26.f, 0.42f);
+                            auto* inUseBtn = CCMenuItemSpriteExtra::create(inUseSpr, this, menu_selector(MenuBackgroundsPopup::onToggleActiveCrop));
+                            inUseBtn->setUserObject("crop-id"_spr, CCString::create(c->id));
+                            inUseBtn->setPosition({ rowW - 140.f, rowH * 0.5f });
+                            rMenu->addChild(inUseBtn);
+                        } else {
+                            auto* useSpr = createSpriteOrTextButton("use.png"_spr, "Use", "GJ_button_03.png", 26.f, 0.42f);
+                            auto* useBtn = CCMenuItemSpriteExtra::create(useSpr, this, menu_selector(MenuBackgroundsPopup::onToggleActiveCrop));
+                            useBtn->setUserObject("crop-id"_spr, CCString::create(c->id));
+                            useBtn->setPosition({ rowW - 140.f, rowH * 0.5f });
+                            rMenu->addChild(useBtn);
+                        }
 
                         auto* renSpr = ButtonSprite::create("Rename", "goldFont.fnt", "GJ_button_05.png", 0.7f);
                         renSpr->setScale(0.42f);
                         auto* renBtn = CCMenuItemSpriteExtra::create(renSpr, this, menu_selector(MenuBackgroundsPopup::onRenameCrop));
                         renBtn->setUserObject("crop-id"_spr, CCString::create(c->id));
-                        renBtn->setPosition({ rowW - 92.f, rowH * 0.5f });
+                        renBtn->setPosition({ rowW - 94.f, rowH * 0.5f });
                         rMenu->addChild(renBtn);
 
                         bool hasSource = !c->sourceId.empty() && mgr.findUncropped(c->sourceId) != nullptr;
                         if (hasSource) {
-                            auto* recropSpr = createButtonWithCustomOrText("bg-crop-icon.png"_spr, "Recrop", "GJ_button_01.png", 18.f, 0.42f);
+                            auto* recropSpr = createSpriteOrTextButton("refresh.png"_spr, "Recrop", "GJ_button_01.png", 22.f, 0.42f);
                             auto* recropBtn = CCMenuItemSpriteExtra::create(recropSpr, this, menu_selector(MenuBackgroundsPopup::onRecrop));
                             recropBtn->setUserObject("crop-id"_spr, CCString::create(c->id));
                             recropBtn->setPosition({ rowW - 48.f, rowH * 0.5f });
@@ -1490,7 +1701,7 @@ namespace {
 
                         auto* nameLbl = CCLabelBMFont::create(u->name.c_str(), "bigFont.fnt");
                         nameLbl->setAnchorPoint({ 0.f, 0.5f });
-                        nameLbl->limitLabelWidth(175.f, 0.36f, 0.14f);
+                        nameLbl->limitLabelWidth(185.f, 0.36f, 0.14f);
                         nameLbl->setPosition({ 58.f, rowH - 12.f });
                         row->addChild(nameLbl, 2);
 
@@ -1508,13 +1719,14 @@ namespace {
                         renSpr->setScale(0.42f);
                         auto* renBtn = CCMenuItemSpriteExtra::create(renSpr, this, menu_selector(MenuBackgroundsPopup::onRenameUncrop));
                         renBtn->setUserObject("uncrop-id"_spr, CCString::create(u->id));
-                        renBtn->setPosition({ rowW - 96.f, rowH * 0.5f });
+                        renBtn->setPosition({ rowW - 98.f, rowH * 0.5f });
                         rMenu->addChild(renBtn);
 
-                        auto* cropSpr = createButtonWithCustomOrText("bg-crop-icon.png"_spr, "Crop", "GJ_button_01.png", 18.f, 0.44f);
+                        auto* cropSpr = ButtonSprite::create("Crop", "goldFont.fnt", "GJ_button_01.png", 0.7f);
+                        cropSpr->setScale(0.44f);
                         auto* cropBtn = CCMenuItemSpriteExtra::create(cropSpr, this, menu_selector(MenuBackgroundsPopup::onCropUncrop));
                         cropBtn->setUserObject("uncrop-id"_spr, CCString::create(u->id));
-                        cropBtn->setPosition({ rowW - 48.f, rowH * 0.5f });
+                        cropBtn->setPosition({ rowW - 50.f, rowH * 0.5f });
                         rMenu->addChild(cropBtn);
 
                         auto* delSpr = CCSprite::createWithSpriteFrameName("GJ_deleteIcon_001.png");
@@ -1665,6 +1877,7 @@ namespace {
             } else {
                 mgr.setActiveCroppedId(clickedId);
             }
+            mgr.refreshOpenScenes();
             rebuildList();
         }
 
@@ -1709,6 +1922,7 @@ namespace {
                 [self = WeakRef(this), cropId](auto*, bool yes) {
                     if (!yes) return;
                     BackgroundManager::get().deleteCropped(cropId);
+                    BackgroundManager::get().refreshOpenScenes();
                     if (auto locked = self.lock()) locked->rebuildList();
                 }
             );
