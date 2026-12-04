@@ -288,7 +288,9 @@ namespace {
         std::vector<Ref<GJGameLevel>> m_allLevels;
         std::vector<int> m_missingIDs;
         size_t m_fetchCursor = 0;
+        size_t m_lastBatchStart = 0;
         bool m_fetching = false;
+        bool m_retriedBatch = false;
         LevelManagerDelegate* m_prevDelegate = nullptr;
         std::string m_activeBatchKey;
 
@@ -347,10 +349,25 @@ namespace {
             listBg->setPosition({ winSize.width * 0.5f, listY + listH * 0.5f });
             m_mainLayer->addChild(listBg, 1);
 
-            auto* scroll = geode::ScrollLayer::create({ listW - 8.f, listH - 8.f }, true, true);
-            scroll->setPosition({ listX + 4.f, listY + 4.f });
+            float scrollW = listW - 8.f;
+            float scrollH = listH - 8.f;
+
+            auto* clipContainer = CCNode::create();
+            clipContainer->ignoreAnchorPointForPosition(false);
+            clipContainer->setAnchorPoint({ 0.f, 0.f });
+            clipContainer->setContentSize({ scrollW, scrollH });
+            clipContainer->setPosition({ listX + 4.f, listY + 4.f });
+            m_mainLayer->addChild(clipContainer, 3);
+
+            auto* scroll = geode::ScrollLayer::create({ scrollW, scrollH }, true, true);
+            scroll->ignoreAnchorPointForPosition(true);
+            scroll->setAnchorPoint({ 0.f, 0.f });
+            scroll->setPosition({ 0.f, 0.f });
             scroll->m_cutContent = true;
-            m_mainLayer->addChild(scroll, 3);
+            clipContainer->addChild(scroll, 1);
+
+            scroll->m_contentLayer->ignoreAnchorPointForPosition(true);
+            scroll->m_contentLayer->setAnchorPoint({ 0.f, 0.f });
             m_scroll = scroll;
 
             reloadDataAndUI();
@@ -455,6 +472,7 @@ namespace {
             });
 
             auto scrollSize = m_scroll->getContentSize();
+            float rowW = scrollSize.width - 4.f;
             float rowH = 34.f;
             float gap = 3.f;
             float totalH = gap + static_cast<float>(filtered.size()) * (rowH + gap);
@@ -476,14 +494,16 @@ namespace {
                     curY -= rowH;
 
                     auto* row = CCNode::create();
-                    row->setContentSize({ scrollSize.width - 4.f, rowH });
+                    row->ignoreAnchorPointForPosition(false);
+                    row->setAnchorPoint({ 0.f, 0.f });
+                    row->setContentSize({ rowW, rowH });
                     row->setPosition({ 2.f, curY });
 
                     auto* bg = CCScale9Sprite::create("square02b_001.png");
-                    bg->setContentSize({ scrollSize.width - 4.f, rowH });
+                    bg->setContentSize({ rowW, rowH });
                     bg->setColor((i % 2 == 0) ? ccColor3B{ 156, 84, 42 } : ccColor3B{ 136, 72, 34 });
                     bg->setOpacity(245);
-                    bg->setPosition({ (scrollSize.width - 4.f) * 0.5f, rowH * 0.5f });
+                    bg->setPosition({ rowW * 0.5f, rowH * 0.5f });
                     row->addChild(bg, 0);
 
                     if (auto* diffSpr = GJDifficultySprite::create(difficultySpriteArg(lvl), GJDifficultyName::Short)) {
@@ -526,7 +546,7 @@ namespace {
                         menu_selector(BeatenLevelsPopup::onOpenLevel)
                     );
                     openBtn->setUserObject("level"_spr, lvl);
-                    openBtn->setPosition({ scrollSize.width - 34.f, rowH * 0.5f });
+                    openBtn->setPosition({ rowW - 32.f, rowH * 0.5f });
                     rowMenu->addChild(openBtn);
 
                     content->addChild(row);
@@ -534,6 +554,7 @@ namespace {
                 }
             }
 
+            content->setPosition({ 0.f, scrollSize.height - contentH });
             m_scroll->moveToTop();
             updateStatusText(filtered.size());
         }
@@ -635,7 +656,8 @@ namespace {
                 return;
             }
 
-            constexpr size_t kBatchSize = 80;
+            constexpr size_t kBatchSize = 25;
+            m_lastBatchStart = m_fetchCursor;
             size_t end = std::min(m_fetchCursor + kBatchSize, m_missingIDs.size());
             std::string idList;
             for (size_t i = m_fetchCursor; i < end; ++i) {
@@ -668,6 +690,7 @@ namespace {
         void stopFetching() {
             this->unschedule(schedule_selector(BeatenLevelsPopup::requestNextBatch));
             m_fetching = false;
+            m_retriedBatch = false;
             if (auto* glm = GameLevelManager::sharedState()) {
                 if (glm->m_levelManagerDelegate == this) {
                     glm->m_levelManagerDelegate = m_prevDelegate;
@@ -679,6 +702,7 @@ namespace {
         void onFetchMissing(CCObject*) {
             if (m_fetching || m_missingIDs.empty()) return;
             m_fetching = true;
+            m_retriedBatch = false;
             m_fetchCursor = 0;
             requestNextBatch(0.f);
         }
@@ -690,6 +714,8 @@ namespace {
         void loadLevelsFinished(CCArray* levels, char const* key, int) override {
             if (!m_fetching) return;
             if (key && !m_activeBatchKey.empty() && m_activeBatchKey != key) return;
+
+            m_retriedBatch = false;
 
             if (levels) {
                 for (auto* lvl : CCArrayExt<GJGameLevel*>(levels)) {
@@ -709,7 +735,7 @@ namespace {
                 return;
             }
 
-            this->scheduleOnce(schedule_selector(BeatenLevelsPopup::requestNextBatch), 0.75f);
+            this->scheduleOnce(schedule_selector(BeatenLevelsPopup::requestNextBatch), 1.85f);
         }
 
         void loadLevelsFailed(char const* key) override {
@@ -720,9 +746,16 @@ namespace {
             if (!m_fetching) return;
             if (key && !m_activeBatchKey.empty() && m_activeBatchKey != key) return;
 
+            if (!m_retriedBatch) {
+                m_retriedBatch = true;
+                m_fetchCursor = m_lastBatchStart;
+                this->scheduleOnce(schedule_selector(BeatenLevelsPopup::requestNextBatch), 3.5f);
+                return;
+            }
+
             stopFetching();
             reloadDataAndUI();
-            Notification::create("Level batch fetch stopped (server rate limit)", NotificationIcon::Warning)->show();
+            Notification::create("Level batch fetch paused (server rate limit)", NotificationIcon::Warning)->show();
         }
 
         void onExit() override {
