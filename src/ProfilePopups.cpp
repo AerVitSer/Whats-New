@@ -14,6 +14,7 @@
 using namespace geode::prelude;
 
 namespace {
+    constexpr bool kProfilePopupsEnabled = false;
     bool g_openingOwnStatPopup = false;
 
     enum class StatKind {
@@ -796,6 +797,11 @@ class $modify(AVSInteractiveProfilePage, ProfilePage) {
     }
 
     void onStatInfo(CCObject* sender) {
+        if (!kProfilePopupsEnabled) {
+            g_openingOwnStatPopup = false;
+            ProfilePage::onStatInfo(sender);
+            return;
+        }
         bool own = m_ownProfile;
         if (!own && m_score) {
             if (auto* am = GJAccountManager::get()) {
@@ -808,6 +814,7 @@ class $modify(AVSInteractiveProfilePage, ProfilePage) {
     }
 
     void onStatNumberClicked(CCObject* sender) {
+        if (!kProfilePopupsEnabled) return;
         int tag = sender->getTag();
         BeatenFilter filter;
         if (tag == 1) {
@@ -828,7 +835,7 @@ class $modify(AVSInteractiveProfilePage, ProfilePage) {
     void loadPageFromUserInfo(GJUserScore* score) {
         ProfilePage::loadPageFromUserInfo(score);
 
-        if (!Mod::get()->getSettingValue<bool>("profile-level-popups")) return;
+        if (!kProfilePopupsEnabled || !Mod::get()->getSettingValue<bool>("profile-level-popups")) return;
         if (!score || !m_mainLayer) return;
 
         bool own = m_ownProfile;
@@ -909,7 +916,7 @@ class $modify(AVSInteractiveStarInfoPopup, StarInfoPopup) {
         if (!StarInfoPopup::init(a, b, c, d, e, f, daily, gauntlet, map, platformer)) return false;
 
         m_fields->m_platformer = platformer;
-        if (!Mod::get()->getSettingValue<bool>("profile-level-popups") || !g_openingOwnStatPopup) return true;
+        if (!kProfilePopupsEnabled || !Mod::get()->getSettingValue<bool>("profile-level-popups") || !g_openingOwnStatPopup) return true;
         if (!m_mainLayer) return true;
 
         auto* hitMenu = CCMenu::create();
@@ -999,7 +1006,7 @@ class $modify(AVSInteractiveDemonInfoPopup, DemonInfoPopup) {
     bool init(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j, int weekly, int gauntlet) {
         if (!DemonInfoPopup::init(a, b, c, d, e, f, g, h, i, j, weekly, gauntlet)) return false;
 
-        if (!Mod::get()->getSettingValue<bool>("profile-level-popups") || !g_openingOwnStatPopup) return true;
+        if (!kProfilePopupsEnabled || !Mod::get()->getSettingValue<bool>("profile-level-popups") || !g_openingOwnStatPopup) return true;
         if (!m_mainLayer) return true;
 
         auto* hitMenu = CCMenu::create();
@@ -1047,3 +1054,9 @@ class $modify(AVSInteractiveDemonInfoPopup, DemonInfoPopup) {
         return true;
     }
 };
+
+$on_mod(Loaded) {
+    auto* mod = Mod::get();
+    mod->setSavedValue("profile-popups-available", false);
+    mod->setSettingValue("profile-level-popups", false);
+}
