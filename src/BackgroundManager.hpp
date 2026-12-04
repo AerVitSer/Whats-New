@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
-#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -50,7 +49,7 @@ struct BgSpotDef {
 };
 
 struct ResolvedBackground {
-    std::filesystem::path imagePath;
+    asp::fs::Path imagePath;
     cocos2d::ccColor3B tint{ 255, 255, 255 };
     bool active = false;
 };
@@ -64,15 +63,15 @@ public:
     void ensureLoaded();
     void saveConfig();
 
-    std::filesystem::path baseDir() const;
-    std::filesystem::path uncroppedDir() const;
-    std::filesystem::path croppedDir() const;
-    std::filesystem::path thumbsDir() const;
+    asp::fs::Path baseDir() const;
+    asp::fs::Path uncroppedDir() const;
+    asp::fs::Path croppedDir() const;
+    asp::fs::Path thumbsDir() const;
 
-    std::filesystem::path uncroppedImagePath(UncroppedBg const& item) const;
-    std::filesystem::path uncroppedThumbPath(UncroppedBg const& item) const;
-    std::filesystem::path croppedImagePath(CroppedBg const& item) const;
-    std::filesystem::path croppedThumbPath(CroppedBg const& item) const;
+    asp::fs::Path uncroppedImagePath(UncroppedBg const& item) const;
+    asp::fs::Path uncroppedThumbPath(UncroppedBg const& item) const;
+    asp::fs::Path croppedImagePath(CroppedBg const& item) const;
+    asp::fs::Path croppedThumbPath(CroppedBg const& item) const;
 
     std::vector<UncroppedBg> const& uncroppedList() const;
     std::vector<CroppedBg> const& croppedList() const;
@@ -97,7 +96,7 @@ public:
         std::string message;
     };
 
-    ImportResult importUncroppedFile(std::filesystem::path const& srcPath);
+    ImportResult importUncroppedFile(asp::fs::Path const& srcPath);
 
     bool saveCroppedFromRender(
         std::string const& existingCropId,
@@ -124,8 +123,8 @@ private:
     BackgroundManager() = default;
 
     std::string generateUniqueId(std::string const& prefix) const;
-    bool buildThumbnailFile(std::filesystem::path const& srcImagePath, std::filesystem::path const& dstThumbPath);
-    void removeCachedTexture(std::filesystem::path const& p) const;
+    bool buildThumbnailFile(asp::fs::Path const& srcImagePath, asp::fs::Path const& dstThumbPath);
+    void removeCachedTexture(asp::fs::Path const& p) const;
 
     bool m_loaded = false;
     std::vector<UncroppedBg> m_uncropped;
