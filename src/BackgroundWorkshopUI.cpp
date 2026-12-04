@@ -57,36 +57,24 @@ namespace {
         return bs;
     }
 
+    void setButtonSpriteImage(CCMenuItemSpriteExtra* btn, CCNode* spr) {
+        if (!btn || !spr) return;
+        btn->setNormalImage(spr);
+        btn->setContentSize(spr->getScaledContentSize());
+        spr->setAnchorPoint({ 0.5f, 0.5f });
+        spr->setPosition(btn->getContentSize() * 0.5f);
+    }
+
     CCNode* createDpadKeySprite(float rotationDeg) {
-        auto* cap = CCScale9Sprite::create("square02b_001.png");
-        cap->setContentSize({ 22.f, 22.f });
-        cap->setColor({ 225, 228, 232 });
-        cap->setOpacity(255);
-
-        auto* border = CCScale9Sprite::create("square02b_001.png");
-        border->setContentSize({ 24.f, 24.f });
-        border->setColor({ 35, 35, 40 });
-        border->setOpacity(255);
-        border->setPosition({ 12.f, 12.f });
-
-        cap->setPosition({ 12.f, 12.f });
-        border->addChild(cap, 1);
-
         if (auto* arrow = CCSprite::create("arrow.png"_spr)) {
-            geode::cocos::limitNodeSize(arrow, { 13.f, 13.f }, 1.f, 0.05f);
+            geode::cocos::limitNodeSize(arrow, { 20.f, 20.f }, 1.f, 0.05f);
             arrow->setRotation(rotationDeg);
-            arrow->setPosition({ 12.f, 12.f });
-            border->addChild(arrow, 2);
-        } else {
-            auto* fallback = CCLabelBMFont::create("^", "bigFont.fnt");
-            fallback->setScale(0.45f);
-            fallback->setColor({ 20, 20, 20 });
-            fallback->setRotation(rotationDeg);
-            fallback->setPosition({ 12.f, 12.f });
-            border->addChild(fallback, 2);
+            return arrow;
         }
-
-        return border;
+        auto* fallback = CCLabelBMFont::create("^", "bigFont.fnt");
+        fallback->setScale(0.55f);
+        fallback->setRotation(rotationDeg);
+        return fallback;
     }
 
     LazySprite* createThumbNode(asp::fs::Path const& thumbPath, asp::fs::Path const& fallbackFullPath, CCSize boxSize) {
@@ -600,7 +588,7 @@ namespace {
             float dpadCenterX = panelCenterX;
             float dpadTopY = 109.f;
             float dpadBotY = 82.f;
-            float dpadStepX = 27.f;
+            float dpadStepX = 25.f;
 
             auto* upBtn = CCMenuItemSpriteExtra::create(createDpadKeySprite(0.f), this, menu_selector(CropBackgroundPopup::onMoveUp));
             upBtn->setPosition({ dpadCenterX, dpadTopY });
@@ -1348,7 +1336,7 @@ namespace {
             auto* uncropTabSpr = ButtonSprite::create("Uncropped", "goldFont.fnt", "GJ_button_05.png", 0.8f);
             uncropTabSpr->setScale(0.56f);
             auto* uncropTabBtn = CCMenuItemSpriteExtra::create(uncropTabSpr, this, menu_selector(MenuBackgroundsPopup::onTabUncropped));
-            uncropTabBtn->setPosition({ 134.f, topY });
+            uncropTabBtn->setPosition({ 136.f, topY });
             topMenu->addChild(uncropTabBtn);
             m_uncroppedTabBtn = uncropTabBtn;
 
@@ -1381,14 +1369,14 @@ namespace {
             auto* colMid = CCLabelBMFont::create("Global BG", "goldFont.fnt");
             colMid->setScale(0.35f);
             colMid->setAnchorPoint({ 0.5f, 0.5f });
-            colMid->setPosition({ size.width - 156.f, hdrY });
+            colMid->setPosition({ size.width - 152.f, hdrY });
             m_mainLayer->addChild(colMid, 4);
             m_colMidLabel = colMid;
 
             auto* colRight = CCLabelBMFont::create("Actions", "goldFont.fnt");
             colRight->setScale(0.35f);
             colRight->setAnchorPoint({ 0.5f, 0.5f });
-            colRight->setPosition({ size.width - 76.f, hdrY });
+            colRight->setPosition({ size.width - 68.f, hdrY });
             m_mainLayer->addChild(colRight, 4);
             m_colRightLabel = colRight;
 
@@ -1510,7 +1498,7 @@ namespace {
                     0.8f
                 );
                 spr->setScale(0.56f);
-                m_croppedTabBtn->setNormalImage(spr);
+                setButtonSpriteImage(m_croppedTabBtn, spr);
             }
             if (m_uncroppedTabBtn) {
                 auto* spr = ButtonSprite::create(
@@ -1520,7 +1508,7 @@ namespace {
                     0.8f
                 );
                 spr->setScale(0.56f);
-                m_uncroppedTabBtn->setNormalImage(spr);
+                setButtonSpriteImage(m_uncroppedTabBtn, spr);
             }
             if (m_colMidLabel) {
                 m_colMidLabel->setVisible(m_showingCropped);
